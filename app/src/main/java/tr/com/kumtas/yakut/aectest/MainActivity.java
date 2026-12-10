@@ -80,10 +80,12 @@ public class MainActivity extends Activity {
     private Button btnDevamEt;
     private Button btnReset;
 
-    private Button btnModeAec3;
+    private Button btnModeDspOnly;
     private Button btnModeDsp;
+    private Button btnModeAec3;
     private Button btnModeOff;
     private Button btnCmdToggle;
+    private Button btnMicBoost;
     private Button btnVolToggle;
 
     // Test counters (for 20x dur/devam et + separate sus + echo tracking)
@@ -95,6 +97,9 @@ public class MainActivity extends Activity {
     private long bestCutLatencyMs = Long.MAX_VALUE;
     private int volPresetIdx = 1; // 0=55%, 1=80%, 2=95%
     private static final float[] VOL_PRESETS = {0.55f, 0.80f, 0.95f};
+    private int boostPresetIdx = 1; // 0=Normal(1.0x), 1=Yüksek(1.8x), 2=Maks(2.8x)
+    private static final float[] BOOST_PRESETS = {1.0f, 1.8f, 2.8f};
+    private static final String[] BOOST_LABELS = {"Normal", "Yüksek", "Maks"};
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -232,7 +237,7 @@ public class MainActivity extends Activity {
         root.addView(headerRow);
 
         TextView pkgNote = new TextView(this);
-        pkgNote.setText("tr.com.kumtas.yakut.aectest · Çevrimdışı Seda TR + WebRTC AEC3");
+        pkgNote.setText("v1.1 · tr.com.kumtas.yakut.aectest · Çevrimdışı Seda Beam + DSP/AEC3");
         pkgNote.setTextColor(TEXT_MUTED);
         pkgNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         pkgNote.setPadding(0, dp(2), 0, dp(8));
@@ -289,47 +294,63 @@ public class MainActivity extends Activity {
 
         root.addView(btnCard, blockLp(0, dp(10)));
 
-        // ---- Card 2: Independent Component Test Switches (AEC ON/OFF, Komut, Hoparlör) ----
+        // ---- Card 2: Independent Component Test Switches (AEC ON/OFF, Komut, Mikrofon Kazanç, Hoparlör) ----
         LinearLayout modeCard = createCard();
-        TextView modeHeader = sectionTitle("BAĞIMSIZ MODÜL TESTLERİ (AEC / KOMUT / HOPARLÖR)");
+        TextView modeHeader = sectionTitle("BAĞIMSIZ MODÜL TESTLERİ (AEC / MİKROFON / HOPARLÖR)");
         modeCard.addView(modeHeader, blockLp(0, dp(6)));
 
-        LinearLayout aecRow = new LinearLayout(this);
-        aecRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnModeAec3 = createSmallToggle("AEC3 AÇIK");
+        LinearLayout aecRow1 = new LinearLayout(this);
+        aecRow1.setOrientation(LinearLayout.HORIZONTAL);
+        btnModeDspOnly = createSmallToggle("DSP (HW-AEC)");
         btnModeDsp = createSmallToggle("DSP + AEC3");
-        btnModeOff = createSmallToggle("AEC KAPALI");
-
-        btnModeAec3.setOnClickListener(v -> switchAecMode(AudioRoutingManager.AecMode.AEC3_MEDIA));
+        btnModeDspOnly.setOnClickListener(v -> switchAecMode(AudioRoutingManager.AecMode.DSP_HW_ONLY));
         btnModeDsp.setOnClickListener(v -> switchAecMode(AudioRoutingManager.AecMode.DSP_PLUS_AEC3));
-        btnModeOff.setOnClickListener(v -> switchAecMode(AudioRoutingManager.AecMode.AEC_OFF));
+        aecRow1.addView(btnModeDspOnly, weightedLp(0, dp(3)));
+        aecRow1.addView(btnModeDsp, weightedLp(dp(3), 0));
+        modeCard.addView(aecRow1, blockLp(0, dp(5)));
 
-        aecRow.addView(btnModeAec3, weightedLp(0, dp(3)));
-        aecRow.addView(btnModeDsp, weightedLp(dp(3), dp(3)));
-        aecRow.addView(btnModeOff, weightedLp(dp(3), 0));
-        modeCard.addView(aecRow, blockLp(0, dp(6)));
+        LinearLayout aecRow2 = new LinearLayout(this);
+        aecRow2.setOrientation(LinearLayout.HORIZONTAL);
+        btnModeAec3 = createSmallToggle("AEC3 (Medya)");
+        btnModeOff = createSmallToggle("AEC KAPALI");
+        btnModeAec3.setOnClickListener(v -> switchAecMode(AudioRoutingManager.AecMode.AEC3_MEDIA));
+        btnModeOff.setOnClickListener(v -> switchAecMode(AudioRoutingManager.AecMode.AEC_OFF));
+        aecRow2.addView(btnModeAec3, weightedLp(0, dp(3)));
+        aecRow2.addView(btnModeOff, weightedLp(dp(3), 0));
+        modeCard.addView(aecRow2, blockLp(0, dp(6)));
 
         LinearLayout auxRow = new LinearLayout(this);
         auxRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnCmdToggle = createSmallToggle("Komut Algılama: AÇIK");
+        btnCmdToggle = createSmallToggle("Komut: AÇIK");
         btnCmdToggle.setBackground(pill(COLOR_GREEN, dp(8)));
         btnCmdToggle.setOnClickListener(v -> {
             boolean next = !engine.isCommandRecognitionEnabled();
             engine.setCommandRecognitionEnabled(next);
-            btnCmdToggle.setText(next ? "Komut Algılama: AÇIK" : "Komut Algılama: KAPALI");
+            btnCmdToggle.setText(next ? "Komut: AÇIK" : "Komut: KAPALI");
             btnCmdToggle.setBackground(pill(next ? COLOR_GREEN : COLOR_SLATE, dp(8)));
         });
 
-        btnVolToggle = createSmallToggle("Hoparlör: %80");
+        btnMicBoost = createSmallToggle("Mic: Yüksek");
+        btnMicBoost.setBackground(pill(COLOR_ORANGE, dp(8)));
+        btnMicBoost.setOnClickListener(v -> {
+            boostPresetIdx = (boostPresetIdx + 1) % BOOST_PRESETS.length;
+            float mult = BOOST_PRESETS[boostPresetIdx];
+            String lbl = BOOST_LABELS[boostPresetIdx];
+            engine.setMicBoostMultiplier(mult, lbl);
+            btnMicBoost.setText("Mic: " + lbl);
+        });
+
+        btnVolToggle = createSmallToggle("Ses: %80");
         btnVolToggle.setBackground(pill(COLOR_BLUE, dp(8)));
         btnVolToggle.setOnClickListener(v -> {
             volPresetIdx = (volPresetIdx + 1) % VOL_PRESETS.length;
             float g = VOL_PRESETS[volPresetIdx];
             engine.setSpeakerGain(g);
-            btnVolToggle.setText("Hoparlör: %" + Math.round(g * 100f));
+            btnVolToggle.setText("Ses: %" + Math.round(g * 100f));
         });
 
         auxRow.addView(btnCmdToggle, weightedLp(0, dp(3)));
+        auxRow.addView(btnMicBoost, weightedLp(dp(3), dp(3)));
         auxRow.addView(btnVolToggle, weightedLp(dp(3), 0));
         modeCard.addView(auxRow);
 
@@ -395,8 +416,9 @@ public class MainActivity extends Activity {
 
     private void updateModeButtons() {
         AudioRoutingManager.AecMode m = engine.getAecMode();
-        btnModeAec3.setBackground(pill(m == AudioRoutingManager.AecMode.AEC3_MEDIA ? COLOR_GREEN : COLOR_SLATE, dp(8)));
+        btnModeDspOnly.setBackground(pill(m == AudioRoutingManager.AecMode.DSP_HW_ONLY ? COLOR_GREEN : COLOR_SLATE, dp(8)));
         btnModeDsp.setBackground(pill(m == AudioRoutingManager.AecMode.DSP_PLUS_AEC3 ? COLOR_GREEN : COLOR_SLATE, dp(8)));
+        btnModeAec3.setBackground(pill(m == AudioRoutingManager.AecMode.AEC3_MEDIA ? COLOR_GREEN : COLOR_SLATE, dp(8)));
         btnModeOff.setBackground(pill(m == AudioRoutingManager.AecMode.AEC_OFF ? COLOR_RED : COLOR_SLATE, dp(8)));
     }
 
@@ -447,6 +469,9 @@ public class MainActivity extends Activity {
         if (s.aecMode == AudioRoutingManager.AecMode.AEC_OFF) {
             aecStatusView.setText("AEC Durumu: KAPALI (Karşılaştırma Modu — Ham Mikrofon)");
             aecStatusView.setTextColor(0xFFFCA5A5);
+        } else if (s.aecMode == AudioRoutingManager.AecMode.DSP_HW_ONLY && !s.aec3Active) {
+            aecStatusView.setText("AEC Durumu: Donanımsal HW-AEC AÇIK (Çift-konuşma koruma)");
+            aecStatusView.setTextColor(0xFF4ADE80);
         } else if (s.aec3Active) {
             aecStatusView.setText(String.format(
                     Locale.US,

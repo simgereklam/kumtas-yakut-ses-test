@@ -21,8 +21,9 @@ public final class AudioRoutingManager {
     private static final String TAG = "YakutTestRouting";
 
     public enum AecMode {
-        AEC3_MEDIA("AEC3 (Medya)"),
+        DSP_HW_ONLY("DSP (HW-AEC)"),
         DSP_PLUS_AEC3("DSP + AEC3"),
+        AEC3_MEDIA("AEC3 (Medya)"),
         AEC_OFF("AEC KAPALI");
 
         public final String label;
@@ -30,11 +31,19 @@ public final class AudioRoutingManager {
         AecMode(String label) {
             this.label = label;
         }
+
+        public boolean usesHardwareDsp() {
+            return this == DSP_HW_ONLY || this == DSP_PLUS_AEC3;
+        }
+
+        public boolean usesWebRtcAec3() {
+            return this == DSP_PLUS_AEC3 || this == AEC3_MEDIA;
+        }
     }
 
     private final AudioManager audioManager;
     private AudioFocusRequest focusRequest;
-    private AecMode activeMode = AecMode.AEC3_MEDIA;
+    private AecMode activeMode = AecMode.DSP_HW_ONLY;
     private boolean focused = false;
 
     public AudioRoutingManager(Context context) {
@@ -48,7 +57,7 @@ public final class AudioRoutingManager {
         if (audioManager == null) return;
 
         abandonFocus();
-        boolean useComm = (this.activeMode == AecMode.DSP_PLUS_AEC3);
+        boolean useComm = this.activeMode.usesHardwareDsp();
         requestFocus(useComm);
 
         if (useComm) {
@@ -68,7 +77,7 @@ public final class AudioRoutingManager {
     }
 
     public int getVolumeControlStream(AecMode mode) {
-        return (mode == AecMode.DSP_PLUS_AEC3)
+        return (mode != null && mode.usesHardwareDsp())
                 ? AudioManager.STREAM_VOICE_CALL
                 : AudioManager.STREAM_MUSIC;
     }

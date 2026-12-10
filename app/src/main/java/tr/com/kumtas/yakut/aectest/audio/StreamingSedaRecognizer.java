@@ -35,6 +35,7 @@ public final class StreamingSedaRecognizer implements AutoCloseable {
         void onLiveTranscript(String partialText);
         void onCommandDetected(CommandDetector.Command command, String label, String fullText, long detectedMs);
         void onEchoRejected(String rejectedText);
+        void onNonCommandSettled(String heardText);
     }
 
     public interface PlaybackStateProvider {
@@ -57,17 +58,19 @@ public final class StreamingSedaRecognizer implements AutoCloseable {
     private final PlaybackStateProvider stateProvider;
     private final CommandDetector detector = new CommandDetector();
 
-    private final ArrayBlockingQueue<AudioChunk> queue = new ArrayBlockingQueue<>(24);
+    private final ArrayBlockingQueue<AudioChunk> queue = new ArrayBlockingQueue<>(36);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicBoolean enabled = new AtomicBoolean(true);
     private final AtomicBoolean pendingReset = new AtomicBoolean(false);
 
+    // User-adjustable mic sensitivity boost multiplier (1.0f = Normal, 1.8f = Yüksek [default], 2.8f = Maks)
+    private volatile float micBoostMultiplier = 1.8f;
     private volatile boolean ready = false;
     private volatile String status = "Yükleniyor...";
     private final Thread workerThread;
 
     // Soft-AGC envelope state (only touched on workerThread)
-    private float smoothedGain = 2.0f;
+    private float smoothedGain = 4.0f;
 
     public StreamingSedaRecognizer(Context context, Callback callback, PlaybackStateProvider stateProvider) {
         this.appContext = context.getApplicationContext();
@@ -98,6 +101,14 @@ public final class StreamingSedaRecognizer implements AutoCloseable {
         }
     }
 
+    public float getMicBoostMultiplier() {
+        return micBoostMultiplier;
+    }
+
+    public void setMicBoostMultiplier(float mult) {
+        this.micBoostMultiplier = Math.max(0.6f, Math.min(3.5f, mult));
+    }
+
     public void resetState() {
         detector.reset();
         queue.clear();
@@ -105,7 +116,7 @@ public final class StreamingSedaRecognizer implements AutoCloseable {
     }
 
     /**
-     * Non-blocking enqueue of an 80ms (1280-sample) 16 kHz float[-1, 1] post-AEC audio chunk.
+     * Non-blocking enqueue of a 40ms (640-sample) 16 kHz float[-1, 1] post-AEC audio chunk.
      * Drops oldest frame if ever backed up so command latency never drifts.
      */
     public void offerChunk(float[] samples16k, boolean duringPlayback) {
@@ -138,16 +149,17 @@ public final class StreamingSedaRecognizer implements AutoCloseable {
             OnlineRecognizerConfig config = new OnlineRecognizerConfig();
             config.setModelConfig(modelConfig);
             config.setEnableEndpoint(true);
-            config.setDecodingMethod("greedy_search");
+            // Beam search (without hotwords/bpe.model) noticeably improves short Turkish command accuracy
+            config.setDecodingMethod("modified_beam_search");
 
             rec = new OnlineRecognizer(appContext.getAssets(), config);
             stream = rec.createStream("");
 
             if (closed.get()) return;
             ready = true;
-            status = "Seda TR Hazır (Çevrimdışı)";
+            status = "Seda TR Beam Hazır (Çevrimdışı)";
             callback.onRecognizerReady(true, status);
-            Log.i(TAG, "Streaming Seda v0.2-tiny (c16) initialized cleanly.");
+            Log.i(TAG, "Streaming Seda v0.2-tiny (c16, beam) initialized cleanly.");
 
             String lastTranscript = "";
             long lastChangeMs = SystemClock.elapsedRealtime();
@@ -157,17 +169,17 @@ public final class StreamingSedaRecognizer implements AutoCloseable {
                 if (pendingReset.compareAndSet(true, false)) {
                     rec.reset(stream);
                     lastTranscript = "";
-                    smoothedGain = 2.0f;
+                    smoothedGain = 4.0f;
                     lastChangeMs = SystemClock.elapsedRealtime();
                     lastResetMs = lastChangeMs;
                     callback.onLiveTranscript("");
                 }
 
-                AudioChunk item = queue.poll(60, TimeUnit.MILLISECONDS);
+                AudioChunk item = queue.poll(35, TimeUnit.MILLISECONDS);
                 if (item == null) continue;
                 if (!enabled.get()) continue;
 
-                float[] conditioned = applySoftAgc(item.samples, item.duringPlayback);
+                float[] conditioned = applySoftKneeAgc(item.samples, item.duringPlayback);
                 stream.acceptWaveform(conditioned, SAMPLE_RATE);
 
                 while (!closed.get() && rec.isReady(stream)) {
@@ -199,11 +211,14 @@ public final class StreamingSedaRecognizer implements AutoCloseable {
                     }
                 }
 
-                // Clean automatic stream reset prevents drift & ensures 100+ consecutive commands never stall
+                // Fast 1.4s stale reset prevents misheard words ("r doğru") from polluting the next "dur" attempt!
                 boolean isEndpoint = rec.isEndpoint(stream);
-                boolean staleWithText = !lastTranscript.isEmpty() && (now - lastChangeMs) >= 2800L;
-                boolean periodicRefresh = (now - lastResetMs) >= 8500L && (now - lastChangeMs) >= 900L;
+                boolean staleWithText = !lastTranscript.isEmpty() && (now - lastChangeMs) >= 1400L;
+                boolean periodicRefresh = (now - lastResetMs) >= 6500L && (now - lastChangeMs) >= 700L;
                 if (isEndpoint || staleWithText || periodicRefresh) {
+                    if (!lastTranscript.isEmpty()) {
+                        callback.onNonCommandSettled(lastTranscript);
+                    }
                     rec.reset(stream);
                     lastTranscript = "";
                     lastResetMs = now;
@@ -229,11 +244,12 @@ public final class StreamingSedaRecognizer implements AutoCloseable {
     }
 
     /**
-     * Smooth soft-AGC conditioner for continuous streaming:
-     * - Gates very quiet post-AEC hiss (< 0.0022 RMS) to clean zeros so echo floor doesn't hallucinate.
-     * - Gently amplifies double-talk speech toward 0.16 RMS (max 22x during playback, 10x when quiet).
+     * Smooth soft-knee AGC conditioner designed specifically to preserve soft Turkish initial
+     * consonants (/d/ in "dur", /s/ in "sus") even when Qualcomm HW-AEC lowers mic amplitude:
+     * - NEVER hard-zeroes above 0.0004 RMS (avoids chopping off /d/ -> "r doğru").
+     * - Gently scales soft speech toward 0.22 RMS with user-selectable boost (up to 48x).
      */
-    private float[] applySoftAgc(float[] in, boolean duringPlayback) {
+    private float[] applySoftKneeAgc(float[] in, boolean duringPlayback) {
         double sumSq = 0.0;
         float peak = 0f;
         for (float v : in) {
@@ -242,23 +258,28 @@ public final class StreamingSedaRecognizer implements AutoCloseable {
             if (a > peak) peak = a;
         }
         float rms = (float) Math.sqrt(sumSq / in.length);
-        float gate = duringPlayback ? 0.0028f : 0.0020f;
-
         float[] out = new float[in.length];
-        if (rms < gate || peak < gate * 1.4f) {
-            smoothedGain = smoothedGain * 0.90f + 1.5f * 0.10f;
-            return out; // clean zeros
+
+        // Only attenuate ultra-quiet digital silence (< 0.0004 RMS) smoothly — never hard-chop /d/ or /s/!
+        if (rms < 0.0004f && peak < 0.0010f) {
+            smoothedGain = smoothedGain * 0.92f + 2.0f * 0.08f;
+            for (int i = 0; i < in.length; i++) {
+                out[i] = in[i] * 0.25f;
+            }
+            return out;
         }
 
-        float maxGain = duringPlayback ? 22.0f : 10.0f;
-        float desiredGain = Math.min(maxGain, Math.min(0.65f / Math.max(peak, 1e-4f), 0.16f / Math.max(rms, 1e-4f)));
+        float boost = micBoostMultiplier;
+        float maxGain = Math.min(55.0f, (duringPlayback ? 26.0f : 14.0f) * boost);
+        float targetRms = 0.20f;
+        float desiredGain = Math.min(maxGain, Math.min(0.75f / Math.max(peak, 1e-4f), targetRms / Math.max(rms, 1e-4f)));
         if (desiredGain < 1.0f) desiredGain = 1.0f;
 
-        // Fast attack so first syllable of "dur"/"sus" is never lost, gentle release
+        // Very fast attack (75%) so the very first 40ms of "dur"/"sus" gets immediate full lift!
         if (desiredGain > smoothedGain) {
-            smoothedGain = smoothedGain * 0.35f + desiredGain * 0.65f;
+            smoothedGain = smoothedGain * 0.25f + desiredGain * 0.75f;
         } else {
-            smoothedGain = smoothedGain * 0.60f + desiredGain * 0.40f;
+            smoothedGain = smoothedGain * 0.55f + desiredGain * 0.45f;
         }
 
         float g = smoothedGain;

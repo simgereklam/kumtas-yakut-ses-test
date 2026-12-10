@@ -37,7 +37,7 @@ public final class CommandDetector {
     }
 
     private static final Set<String> DUR_TOKENS = new HashSet<>(Arrays.asList(
-            "dur", "durdur", "durun", "durur", "durdu", "dursun", "bekle"
+            "dur", "durdur", "durun", "durur", "durdu", "dursun", "duru", "bekle"
     ));
 
     private static final Set<String> SUS_TOKENS = new HashSet<>(Arrays.asList(

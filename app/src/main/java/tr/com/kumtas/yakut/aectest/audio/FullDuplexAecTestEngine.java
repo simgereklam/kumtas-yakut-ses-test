@@ -46,7 +46,7 @@ public final class FullDuplexAecTestEngine {
     private static final int FRAME_16K = 160;   // 10.0 ms @ 16 kHz
     private static final int FRAME_48K = 480;   // 10.0 ms @ 48 kHz
     private static final int PREFILL_FRAMES = 2; // 20 ms ultra-low latency cushion!
-    private static final int STREAM_CHUNK_FRAMES = 8; // 80 ms = 1280 samples per streaming Seda push
+    private static final int STREAM_CHUNK_FRAMES = 4; // 40 ms = 640 samples per streaming Seda push (2x faster!)
     private static final int FADE_SAMPLES = 64; // 4 ms click-free fade-in / fade-out
 
     public static final class TelemetrySnapshot {
@@ -127,7 +127,8 @@ public final class FullDuplexAecTestEngine {
     private final AtomicBoolean released = new AtomicBoolean(false);
     private final AtomicInteger loopGeneration = new AtomicInteger(0);
 
-    private volatile AudioRoutingManager.AecMode aecMode = AudioRoutingManager.AecMode.AEC3_MEDIA;
+    // Default: Qualcomm Hardware DSP (HW-AEC + HW-NS) without software AEC3 attenuating double-talk
+    private volatile AudioRoutingManager.AecMode aecMode = AudioRoutingManager.AecMode.DSP_HW_ONLY;
     private volatile float speakerGain = 0.80f;
 
     // Playback state guarded by playLock (held only for nanoseconds inside 10ms audio loop)
@@ -169,6 +170,11 @@ public final class FullDuplexAecTestEngine {
                     @Override
                     public void onEchoRejected(String rejectedText) {
                         eventThread.execute(() -> listener.onEchoRejected(rejectedText));
+                    }
+
+                    @Override
+                    public void onNonCommandSettled(String heardText) {
+                        postLog("Duyulan (komut değil): \"" + heardText + "\"");
                     }
                 },
                 new StreamingSedaRecognizer.PlaybackStateProvider() {
@@ -223,6 +229,15 @@ public final class FullDuplexAecTestEngine {
     public void setCommandRecognitionEnabled(boolean enabled) {
         sedaRecognizer.setEnabled(enabled);
         postLog("Komut algılama (Seda TR): " + (enabled ? "AÇIK" : "KAPALI"));
+    }
+
+    public float getMicBoostMultiplier() {
+        return sedaRecognizer.getMicBoostMultiplier();
+    }
+
+    public void setMicBoostMultiplier(float mult, String label) {
+        sedaRecognizer.setMicBoostMultiplier(mult);
+        postLog("Mikrofon hassasiyeti: " + label + " (" + String.format("%.1fx", mult) + ")");
     }
 
     public float getSpeakerGain() {
@@ -364,8 +379,7 @@ public final class FullDuplexAecTestEngine {
                 }
             }
         } else if (cmd == CommandDetector.Command.RESUME_DEVAM) {
-            boolean wasPaused = isPaused();
-            if (wasPaused) {
+            if (!isSpeaking()) {
                 affected = resumeSpeaking("Sesli komut: DEVAM ET");
                 execCutMs = Math.max(1L, SystemClock.elapsedRealtime() - detectedMs);
             }
@@ -390,8 +404,8 @@ public final class FullDuplexAecTestEngine {
     private void runDuplexLoop(int myGen) {
         while (micRunning.get() && !released.get() && loopGeneration.get() == myGen) {
             final AudioRoutingManager.AecMode mode = this.aecMode;
-            final boolean useDsp = (mode == AudioRoutingManager.AecMode.DSP_PLUS_AEC3);
-            final boolean wantAec3 = (mode != AudioRoutingManager.AecMode.AEC_OFF);
+            final boolean useDsp = mode.usesHardwareDsp();
+            final boolean wantAec3Base = mode.usesWebRtcAec3();
 
             AudioRecord mic = null;
             AudioTrack speaker = null;
@@ -438,7 +452,7 @@ public final class FullDuplexAecTestEngine {
                     throw new IllegalStateException("AudioRecord başlatılamadı (source=" + audioSource + ")");
                 }
 
-                // 2. Attach hardware AcousticEchoCanceler & NoiseSuppressor only in DSP_PLUS_AEC3 mode
+                // 2. Attach hardware AcousticEchoCanceler & NoiseSuppressor in DSP_HW_ONLY and DSP_PLUS_AEC3 modes
                 if (useDsp) {
                     int sessionId = mic.getAudioSessionId();
                     if (hwAecAvailable) {
@@ -465,11 +479,15 @@ public final class FullDuplexAecTestEngine {
                     }
                 }
 
-                // 3. Initialize REAL Google WebRTC C++ AEC3 (never faked!)
+                // 3. Initialize REAL Google WebRTC C++ AEC3:
+                //    - Always active in DSP_PLUS_AEC3 and AEC3_MEDIA modes.
+                //    - In DSP_HW_ONLY, bypassed when HW-AEC is enabled (preserves maximum double-talk clarity!),
+                //      and automatically engaged as safety net if the phone's HW-AEC fails to enable.
+                boolean wantAec3 = wantAec3Base || (mode == AudioRoutingManager.AecMode.DSP_HW_ONLY && !hwAecEnabled);
                 if (wantAec3) {
                     try {
                         aecConfig = Aec3_jvmKt.createAec3Config();
-                        aecConfig.setDelayDefaultDelay(20); // ~80ms initial estimate for low-latency track
+                        aecConfig.setDelayDefaultDelay(useDsp ? 8 : 30); // ~32ms DSP, ~120ms Media
                         aecConfig.setFilterInitialStateSeconds(0.4f);
                         aecConfig.setFilterConservativeInitialPhase(false);
                         aecEnv = Aec3_jvmKt.createAec3Environment();
@@ -484,6 +502,8 @@ public final class FullDuplexAecTestEngine {
                         Log.e(TAG, "WebRTC AEC3 init failed: " + aec3Error, t);
                         postLog("UYARI: WebRTC AEC3 başlatılamadı: " + aec3Error);
                     }
+                } else if (mode == AudioRoutingManager.AecMode.DSP_HW_ONLY) {
+                    aec3Error = "Sadece HW-AEC aktif";
                 } else {
                     aec3Error = "Kullanıcı kapattı";
                 }
