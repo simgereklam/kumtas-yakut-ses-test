@@ -111,7 +111,7 @@ public final class FullDuplexAecTestEngine {
     private final Context appContext;
     private final Listener listener;
     private final AudioRoutingManager routingManager;
-    private final StreamingSedaRecognizer sedaRecognizer;
+    private final DualAsrCommandManager asrManager;
     private final short[] testSpeechPcm;
 
     private final ExecutorService audioThread = Executors.newSingleThreadExecutor(r -> new Thread(() -> {
@@ -122,6 +122,7 @@ public final class FullDuplexAecTestEngine {
     }, "YakutTest-Audio10ms"));
 
     private final ExecutorService eventThread = Executors.newSingleThreadExecutor(r -> new Thread(r, "YakutTest-Events"));
+    private final ExecutorService asrSwitchThread = Executors.newSingleThreadExecutor(r -> new Thread(r, "YakutTest-AsrSwitch"));
 
     private final AtomicBoolean micRunning = new AtomicBoolean(false);
     private final AtomicBoolean released = new AtomicBoolean(false);
@@ -149,17 +150,22 @@ public final class FullDuplexAecTestEngine {
         this.routingManager = new AudioRoutingManager(appContext);
         this.testSpeechPcm = TestSpeechLoader.load16kMonoPcm(appContext);
 
-        this.sedaRecognizer = new StreamingSedaRecognizer(
+        this.asrManager = new DualAsrCommandManager(
                 appContext,
-                new StreamingSedaRecognizer.Callback() {
+                TurkishCommandEngine.EngineType.VOSK_GRAMMAR,
+                new TurkishCommandEngine.Callback() {
                     @Override
                     public void onRecognizerReady(boolean ready, String statusText) {
-                        eventThread.execute(() -> listener.onRecognizerStatus(ready, statusText));
+                        if (!released.get()) {
+                            eventThread.execute(() -> listener.onRecognizerStatus(ready, statusText));
+                        }
                     }
 
                     @Override
                     public void onLiveTranscript(String partialText) {
-                        eventThread.execute(() -> listener.onLiveTranscript(partialText));
+                        if (!released.get()) {
+                            eventThread.execute(() -> listener.onLiveTranscript(partialText));
+                        }
                     }
 
                     @Override
@@ -169,7 +175,9 @@ public final class FullDuplexAecTestEngine {
 
                     @Override
                     public void onEchoRejected(String rejectedText) {
-                        eventThread.execute(() -> listener.onEchoRejected(rejectedText));
+                        if (!released.get()) {
+                            eventThread.execute(() -> listener.onEchoRejected(rejectedText));
+                        }
                     }
 
                     @Override
@@ -177,7 +185,7 @@ public final class FullDuplexAecTestEngine {
                         postLog("Duyulan (komut değil): \"" + heardText + "\"");
                     }
                 },
-                new StreamingSedaRecognizer.PlaybackStateProvider() {
+                new TurkishCommandEngine.PlaybackStateProvider() {
                     @Override
                     public boolean isSpeakingNow() {
                         return isSpeaking();
@@ -222,21 +230,35 @@ public final class FullDuplexAecTestEngine {
         return routingManager.getVolumeControlStream(aecMode);
     }
 
+    public TurkishCommandEngine.EngineType getAsrEngineType() {
+        return asrManager.getEngineType();
+    }
+
+    public void setAsrEngineType(TurkishCommandEngine.EngineType type) {
+        if (type == null || released.get()) return;
+        postLog("Ses motoru değiştiriliyor: " + type.label + "...");
+        asrSwitchThread.execute(() -> {
+            if (!released.get()) {
+                asrManager.switchEngine(type);
+            }
+        });
+    }
+
     public boolean isCommandRecognitionEnabled() {
-        return sedaRecognizer.isEnabled();
+        return asrManager.isEnabled();
     }
 
     public void setCommandRecognitionEnabled(boolean enabled) {
-        sedaRecognizer.setEnabled(enabled);
-        postLog("Komut algılama (Seda TR): " + (enabled ? "AÇIK" : "KAPALI"));
+        asrManager.setEnabled(enabled);
+        postLog("Komut algılama (" + asrManager.getEngineType().label + "): " + (enabled ? "AÇIK" : "KAPALI"));
     }
 
     public float getMicBoostMultiplier() {
-        return sedaRecognizer.getMicBoostMultiplier();
+        return asrManager.getMicBoostMultiplier();
     }
 
     public void setMicBoostMultiplier(float mult, String label) {
-        sedaRecognizer.setMicBoostMultiplier(mult);
+        asrManager.setMicBoostMultiplier(mult);
         postLog("Mikrofon hassasiyeti: " + label + " (" + String.format("%.1fx", mult) + ")");
     }
 
@@ -252,7 +274,7 @@ public final class FullDuplexAecTestEngine {
     public void setAecMode(AudioRoutingManager.AecMode mode) {
         if (mode == null || mode == this.aecMode) return;
         this.aecMode = mode;
-        sedaRecognizer.resetState();
+        asrManager.resetState();
         postLog("AEC Modu değiştirildi: " + mode.label);
         if (micRunning.get() && !released.get()) {
             int myGen = loopGeneration.incrementAndGet();
@@ -264,7 +286,7 @@ public final class FullDuplexAecTestEngine {
         if (released.get()) return;
         if (!micRunning.compareAndSet(false, true)) return;
         micStartedAtMs = SystemClock.elapsedRealtime();
-        sedaRecognizer.resetState();
+        asrManager.resetState();
         int myGen = loopGeneration.incrementAndGet();
         postLog("Mikrofon ve ses döngüsü başlatılıyor (" + aecMode.label + ")...");
         audioThread.execute(() -> runDuplexLoop(myGen));
@@ -278,7 +300,7 @@ public final class FullDuplexAecTestEngine {
             paused = false;
         }
         routingManager.release();
-        sedaRecognizer.resetState();
+        asrManager.resetState();
         postLog("Mikrofon ve hoparlör güvenle kapatıldı.");
     }
 
@@ -341,7 +363,7 @@ public final class FullDuplexAecTestEngine {
             pendingRewindOnPause = false;
         }
         lastVoiceBurstOnsetMs = 0L;
-        sedaRecognizer.resetState();
+        asrManager.resetState();
         postLog("Test sıfırlandı (konuşma başa alındı).");
     }
 
@@ -353,9 +375,10 @@ public final class FullDuplexAecTestEngine {
             playing = false;
             paused = false;
         }
-        sedaRecognizer.close();
+        asrManager.close();
         routingManager.release();
         audioThread.shutdownNow();
+        asrSwitchThread.shutdownNow();
         eventThread.shutdownNow();
     }
 
@@ -684,13 +707,13 @@ public final class FullDuplexAecTestEngine {
                         inVoiceBurst = false;
                     }
 
-                    // ---- C. Stream every 80ms post-AEC chunk continuously into offline Seda TR ----
+                    // ---- C. Stream every 40ms post-AEC chunk continuously into active Turkish ASR engine ----
                     System.arraycopy(cleanNorm, 0, streamAccum, streamAccumPos, FRAME_16K);
                     streamAccumPos += FRAME_16K;
                     if (streamAccumPos >= streamAccum.length) {
                         float[] chunkCopy = Arrays.copyOf(streamAccum, streamAccum.length);
                         streamAccumPos = 0;
-                        sedaRecognizer.offerChunk(chunkCopy, speakingNow);
+                        asrManager.offerChunk(chunkCopy, speakingNow);
                     }
 
                     // ---- D. Publish live UI telemetry (~5 Hz) ----

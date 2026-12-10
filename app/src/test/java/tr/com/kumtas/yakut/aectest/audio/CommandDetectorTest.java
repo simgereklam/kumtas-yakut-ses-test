@@ -100,4 +100,47 @@ public class CommandDetectorTest {
         assertEquals(-1000, pcm[1]);
         assertEquals(0, pcm[2]);
     }
+
+    @Test
+    public void audioConditionerNeverClipsQuietToLoudTransition() {
+        AudioConditioner cond = new AudioConditioner();
+        // 1. Feed quiet onset consonant frame (/d/ at 0.005 amplitude) -> raises smoothedGain
+        float[] quietFrame = new float[640];
+        for (int i = 0; i < quietFrame.length; i++) {
+            quietFrame[i] = (i % 2 == 0) ? 0.005f : -0.005f;
+        }
+        float[] outQuiet = cond.process(quietFrame, true, 2.2f);
+        float maxQuiet = 0f;
+        for (float v : outQuiet) maxQuiet = Math.max(maxQuiet, Math.abs(v));
+        assertTrue("Quiet consonant should be lifted cleanly", maxQuiet > 0.03f && maxQuiet <= 0.85f);
+
+        // 2. Immediately follow with strong vowel frame (/u/ at 0.25 amplitude) -> MUST NOT CLIP!
+        float[] loudVowel = new float[640];
+        for (int i = 0; i < loudVowel.length; i++) {
+            loudVowel[i] = (float) (0.25 * Math.sin(2.0 * Math.PI * i / 32.0));
+        }
+        float[] outLoud = cond.process(loudVowel, true, 2.2f);
+        float maxLoud = 0f;
+        for (float v : outLoud) maxLoud = Math.max(maxLoud, Math.abs(v));
+        assertTrue("Loud vowel after quiet consonant must NEVER clip (got " + maxLoud + ")", maxLoud <= 0.85f);
+
+        // 3. Verify PCM16 conversion bounds
+        short[] pcm16 = AudioConditioner.floatToPcm16(outLoud);
+        assertEquals(640, pcm16.length);
+        int maxAbsPcm = 0;
+        for (short s : pcm16) maxAbsPcm = Math.max(maxAbsPcm, Math.abs((int) s));
+        assertTrue("PCM16 peak should stay below full-scale clipping", maxAbsPcm <= 28500 && maxAbsPcm > 5000);
+    }
+
+    @Test
+    public void voskJsonExtractorAndUnkSanitizerWorkForTurkishCommands() {
+        assertEquals("dur", VoskGrammarRecognizer.sanitizeVoskText(
+                VoskGrammarRecognizer.extractJsonField("{\n  \"partial\" : \"dur\"\n}", "partial")));
+        assertEquals("devam et", VoskGrammarRecognizer.sanitizeVoskText(
+                VoskGrammarRecognizer.extractJsonField("{\n  \"text\" : \"[unk] devam et [unk]\"\n}", "text")));
+        assertEquals("", VoskGrammarRecognizer.sanitizeVoskText(
+                VoskGrammarRecognizer.extractJsonField("{\"partial\": \"[unk]\"}", "partial")));
+        assertEquals("süs", VoskGrammarRecognizer.sanitizeVoskText(
+                VoskGrammarRecognizer.extractJsonField("{\"text\": \"s\\u00fcs\"}", "text")));
+    }
 }

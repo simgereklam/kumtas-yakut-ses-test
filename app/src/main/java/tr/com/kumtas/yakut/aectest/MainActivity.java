@@ -32,10 +32,11 @@ import java.util.Locale;
 import tr.com.kumtas.yakut.aectest.audio.AudioRoutingManager;
 import tr.com.kumtas.yakut.aectest.audio.CommandDetector;
 import tr.com.kumtas.yakut.aectest.audio.FullDuplexAecTestEngine;
+import tr.com.kumtas.yakut.aectest.audio.TurkishCommandEngine;
 
 /**
  * Kumtaş Yakut Ses Test — Standalone Native Android Audio / WebRTC AEC3 / Barge-In Test Bench.
- * Package: tr.com.kumtas.yakut.aectest (ZERO WebView, ZERO API keys, 100% offline Turkish ASR).
+ * Package: tr.com.kumtas.yakut.aectest (ZERO WebView, ZERO API keys, 100% offline Dual Turkish ASR).
  */
 public class MainActivity extends Activity {
     private static final int REQ_RECORD_AUDIO = 201;
@@ -80,6 +81,8 @@ public class MainActivity extends Activity {
     private Button btnDevamEt;
     private Button btnReset;
 
+    private Button btnAsrVosk;
+    private Button btnAsrSeda;
     private Button btnModeDspOnly;
     private Button btnModeDsp;
     private Button btnModeAec3;
@@ -97,8 +100,8 @@ public class MainActivity extends Activity {
     private long bestCutLatencyMs = Long.MAX_VALUE;
     private int volPresetIdx = 1; // 0=55%, 1=80%, 2=95%
     private static final float[] VOL_PRESETS = {0.55f, 0.80f, 0.95f};
-    private int boostPresetIdx = 1; // 0=Normal(1.0x), 1=Yüksek(1.8x), 2=Maks(2.8x)
-    private static final float[] BOOST_PRESETS = {1.0f, 1.8f, 2.8f};
+    private int boostPresetIdx = 0; // 0=Normal(1.0x), 1=Yüksek(1.5x), 2=Maks(2.2x) — peak-safe zero clipping
+    private static final float[] BOOST_PRESETS = {1.0f, 1.5f, 2.2f};
     private static final String[] BOOST_LABELS = {"Normal", "Yüksek", "Maks"};
 
     @Override
@@ -237,7 +240,7 @@ public class MainActivity extends Activity {
         root.addView(headerRow);
 
         TextView pkgNote = new TextView(this);
-        pkgNote.setText("v1.1 · tr.com.kumtas.yakut.aectest · Çevrimdışı Seda Beam + DSP/AEC3");
+        pkgNote.setText("v1.2 · tr.com.kumtas.yakut.aectest · Vosk TR + Seda 66M + DSP/AEC3");
         pkgNote.setTextColor(TEXT_MUTED);
         pkgNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         pkgNote.setPadding(0, dp(2), 0, dp(8));
@@ -294,10 +297,23 @@ public class MainActivity extends Activity {
 
         root.addView(btnCard, blockLp(0, dp(10)));
 
-        // ---- Card 2: Independent Component Test Switches (AEC ON/OFF, Komut, Mikrofon Kazanç, Hoparlör) ----
+        // ---- Card 2: Independent Component Test Switches (ASR Engine, AEC ON/OFF, Komut, Mikrofon Kazanç, Hoparlör) ----
         LinearLayout modeCard = createCard();
-        TextView modeHeader = sectionTitle("BAĞIMSIZ MODÜL TESTLERİ (AEC / MİKROFON / HOPARLÖR)");
-        modeCard.addView(modeHeader, blockLp(0, dp(6)));
+        TextView asrHeader = sectionTitle("SES TANIMA MOTORU (1 DOKUNUŞLA KARŞILAŞTIR)");
+        modeCard.addView(asrHeader, blockLp(0, dp(5)));
+
+        LinearLayout asrRow = new LinearLayout(this);
+        asrRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnAsrVosk = createSmallToggle("Vosk TR (Kapalı)");
+        btnAsrSeda = createSmallToggle("Seda 66M (FULL)");
+        btnAsrVosk.setOnClickListener(v -> switchAsrEngine(TurkishCommandEngine.EngineType.VOSK_GRAMMAR));
+        btnAsrSeda.setOnClickListener(v -> switchAsrEngine(TurkishCommandEngine.EngineType.SEDA_V02_FULL));
+        asrRow.addView(btnAsrVosk, weightedLp(0, dp(3)));
+        asrRow.addView(btnAsrSeda, weightedLp(dp(3), 0));
+        modeCard.addView(asrRow, blockLp(0, dp(8)));
+
+        TextView modeHeader = sectionTitle("YANKI İPTALİ & SES AYARLARI (AEC / MİKROFON / HOPARLÖR)");
+        modeCard.addView(modeHeader, blockLp(0, dp(5)));
 
         LinearLayout aecRow1 = new LinearLayout(this);
         aecRow1.setOrientation(LinearLayout.HORIZONTAL);
@@ -330,7 +346,7 @@ public class MainActivity extends Activity {
             btnCmdToggle.setBackground(pill(next ? COLOR_GREEN : COLOR_SLATE, dp(8)));
         });
 
-        btnMicBoost = createSmallToggle("Mic: Yüksek");
+        btnMicBoost = createSmallToggle("Mic: Normal");
         btnMicBoost.setBackground(pill(COLOR_ORANGE, dp(8)));
         btnMicBoost.setOnClickListener(v -> {
             boostPresetIdx = (boostPresetIdx + 1) % BOOST_PRESETS.length;
@@ -408,6 +424,18 @@ public class MainActivity extends Activity {
         setContentView(scroll);
     }
 
+    private void switchAsrEngine(TurkishCommandEngine.EngineType type) {
+        engine.setAsrEngineType(type);
+        updateAsrButtons(type);
+        asrStatusView.setText("Tanıma Motoru: " + type.label + " yükleniyor...");
+        asrStatusView.setTextColor(0xFFFBBF24);
+    }
+
+    private void updateAsrButtons(TurkishCommandEngine.EngineType active) {
+        btnAsrVosk.setBackground(pill(active == TurkishCommandEngine.EngineType.VOSK_GRAMMAR ? COLOR_GREEN : COLOR_SLATE, dp(8)));
+        btnAsrSeda.setBackground(pill(active == TurkishCommandEngine.EngineType.SEDA_V02_FULL ? COLOR_GREEN : COLOR_SLATE, dp(8)));
+    }
+
     private void switchAecMode(AudioRoutingManager.AecMode mode) {
         engine.setAecMode(mode);
         setVolumeControlStream(engine.getVolumeControlStream());
@@ -415,6 +443,7 @@ public class MainActivity extends Activity {
     }
 
     private void updateModeButtons() {
+        updateAsrButtons(engine.getAsrEngineType());
         AudioRoutingManager.AecMode m = engine.getAecMode();
         btnModeDspOnly.setBackground(pill(m == AudioRoutingManager.AecMode.DSP_HW_ONLY ? COLOR_GREEN : COLOR_SLATE, dp(8)));
         btnModeDsp.setBackground(pill(m == AudioRoutingManager.AecMode.DSP_PLUS_AEC3 ? COLOR_GREEN : COLOR_SLATE, dp(8)));
