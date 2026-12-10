@@ -107,16 +107,26 @@ jobs:
 
       - name: Verify APK Package, Android 13 Compatibility & Native Audio Libraries
         run: |
-          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
-          BADGING=$("$AAPT2" dump badging app/build/outputs/apk/debug/app-debug.apk)
-          echo "$BADGING" | head -n 15
-          echo "$BADGING" | grep -q "name='tr.com.kumtas.yakut.aectest'"
-          echo "$BADGING" | grep -q "application-label:'Kumtaş Yakut Ses Test'"
-          echo "$BADGING" | grep -q "sdkVersion:'24'"
-          echo "$BADGING" | grep -q "targetSdkVersion:'35'"
           python3 - <<'PY'
-          import zipfile
-          with zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as z:
+          import os, subprocess, zipfile
+
+          apk = 'app/build/outputs/apk/debug/app-debug.apk'
+          aapt2 = os.path.join(os.environ['ANDROID_HOME'], 'build-tools', '35.0.0', 'aapt2')
+          badging = subprocess.check_output([aapt2, 'dump', 'badging', apk], text=True)
+          for line in badging.splitlines()[:15]:
+              print(line)
+
+          for token in [
+              "name='tr.com.kumtas.yakut.aectest'",
+              "application-label:'Kumtaş Yakut Ses Test'",
+              "sdkVersion:'24'",
+              "targetSdkVersion:'35'",
+          ]:
+              if token not in badging:
+                  print(f"::error::APK badging missing expected token: {token}")
+                  raise SystemExit(1)
+
+          with zipfile.ZipFile(apk) as z:
               names = z.namelist()
               required = [
                   'assets/speech/yakut_test_tr.wav',
@@ -128,8 +138,10 @@ jobs:
                   'lib/arm64-v8a/libsherpa-onnx-jni.so',
               ]
               for r in required:
-                  assert r in names, f'Missing required APK entry: {r}'
-              print(f'APK verification PASSED! ({len(names)} entries, arm64-v8a WebRTC AEC3 + sherpa-onnx + Seda TR + 16kHz Turkish speech verified)')
+                  if r not in names:
+                      print(f"::error::Missing required APK entry: {r}")
+                      raise SystemExit(1)
+              print(f"APK verification PASSED! ({len(names)} entries, package=tr.com.kumtas.yakut.aectest, minSdk=24, targetSdk=35, arm64-v8a WebRTC AEC3 + sherpa-onnx + Seda TR + 16kHz Turkish speech verified)")
           PY
 
       - name: Rename APK
