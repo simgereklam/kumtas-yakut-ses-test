@@ -136,6 +136,31 @@ tasks.register('bundleVoskTurkishModel') {
     }
 }
 
+def vadAssetsRoot = file("$buildDir/generated/vad-assets")
+def vadModelFile = file("$vadAssetsRoot/vad/silero_vad.onnx")
+
+tasks.register('bundleSileroVadModel') {
+    doLast {
+        if (vadModelFile.isFile() && vadModelFile.length() >= 200_000L) {
+            return
+        }
+        vadModelFile.parentFile.mkdirs()
+        def vadUrl = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx'
+        def tmp = new File(vadModelFile.absolutePath + '.tmp')
+        def proc = new ProcessBuilder('curl', '-fsSL', '--retry', '3', '-o', tmp.absolutePath, vadUrl)
+                .inheritIO()
+                .start()
+        def code = proc.waitFor()
+        if (code != 0 || !tmp.exists() || tmp.length() < 200_000L) {
+            tmp.delete()
+            println "::error::Failed to download silero_vad.onnx from ${vadUrl} (exit=${code})"
+            throw new GradleException("Failed to download silero_vad.onnx (exit=${code})")
+        }
+        tmp.renameTo(vadModelFile)
+        println "Bundled Silero VAD model (${vadModelFile.length()} bytes) into ${vadModelFile}"
+    }
+}
+
 android {
     namespace 'tr.com.kumtas.yakut.aectest'
     compileSdk 35
@@ -144,8 +169,8 @@ android {
         applicationId 'tr.com.kumtas.yakut.aectest'
         minSdk 24
         targetSdk 35
-        versionCode 3
-        versionName '1.2-dual-asr'
+        versionCode 4
+        versionName '1.3-bargein'
 
         ndk {
             abiFilters 'arm64-v8a', 'armeabi-v7a'
@@ -156,6 +181,7 @@ android {
         main {
             assets.srcDirs += "$buildDir/generated/seda-assets"
             assets.srcDirs += "$buildDir/generated/vosk-assets"
+            assets.srcDirs += "$buildDir/generated/vad-assets"
         }
     }
 
@@ -199,5 +225,6 @@ tasks.configureEach { task ->
     if (task.name == 'preBuild' || (task.name.startsWith('merge') && task.name.endsWith('Assets'))) {
         task.dependsOn(tasks.named('bundleSedaTurkishModel'))
         task.dependsOn(tasks.named('bundleVoskTurkishModel'))
+        task.dependsOn(tasks.named('bundleSileroVadModel'))
     }
 }

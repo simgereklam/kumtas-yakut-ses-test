@@ -68,6 +68,8 @@ public class MainActivity extends Activity {
     private TextView micNumbersView;
     private ProgressBar rawMicBar;
     private ProgressBar cleanMicBar;
+    private TextView vadProbView;
+    private ProgressBar vadProbBar;
     private TextView liveHeardView;
     private TextView lastCommandView;
     private TextView latencyView;
@@ -81,6 +83,7 @@ public class MainActivity extends Activity {
     private Button btnDevamEt;
     private Button btnReset;
 
+    private Button btnNaturalBargeIn;
     private Button btnAsrVosk;
     private Button btnAsrSeda;
     private Button btnModeDspOnly;
@@ -91,7 +94,8 @@ public class MainActivity extends Activity {
     private Button btnMicBoost;
     private Button btnVolToggle;
 
-    // Test counters (for 20x dur/devam et + separate sus + echo tracking)
+    // Test counters (for natural barge-in + 20x dur/devam et + separate sus + echo tracking)
+    private int bargeInCount = 0;
     private int durCount = 0;
     private int susCount = 0;
     private int devamCount = 0;
@@ -179,6 +183,34 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onNaturalBargeIn(float vadProb, long acousticCutMs, long execCutMs) {
+                ui.post(() -> {
+                    bargeInCount++;
+                    lastCutLatencyMs = acousticCutMs;
+                    if (acousticCutMs < bestCutLatencyMs) bestCutLatencyMs = acousticCutMs;
+
+                    lastCommandView.setText(String.format(
+                            Locale.US,
+                            "ARAYA GİRME! İnsan Sesi (Silero VAD %%%d)",
+                            Math.round(vadProb * 100f)
+                    ));
+                    lastCommandView.setTextColor(0xFF38BDF8);
+
+                    latencyView.setText(String.format(
+                            Locale.US,
+                            "Kesme Gecikmesi: %d ms (VAD→Kesme: %d ms | En İyi: %d ms)",
+                            acousticCutMs, execCutMs, bestCutLatencyMs
+                    ));
+                    appendLog(String.format(
+                            Locale.US,
+                            "DOĞAL ARAYA GİRME (VAD %%%d) -> Ses anında kesildi (%d ms)",
+                            Math.round(vadProb * 100f), acousticCutMs
+                    ));
+                    refreshCounters();
+                });
+            }
+
+            @Override
             public void onEchoRejected(String rejectedText) {
                 ui.post(() -> {
                     echoRejectCount++;
@@ -240,7 +272,7 @@ public class MainActivity extends Activity {
         root.addView(headerRow);
 
         TextView pkgNote = new TextView(this);
-        pkgNote.setText("v1.2 · tr.com.kumtas.yakut.aectest · Vosk TR + Seda 66M + DSP/AEC3");
+        pkgNote.setText("v1.3 · Doğal Araya Girme (Silero VAD) + Vosk TR + Seda 66M");
         pkgNote.setTextColor(TEXT_MUTED);
         pkgNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         pkgNote.setPadding(0, dp(2), 0, dp(8));
@@ -297,9 +329,24 @@ public class MainActivity extends Activity {
 
         root.addView(btnCard, blockLp(0, dp(10)));
 
-        // ---- Card 2: Independent Component Test Switches (ASR Engine, AEC ON/OFF, Komut, Mikrofon Kazanç, Hoparlör) ----
+        // ---- Card 2: Independent Component Test Switches (Natural Barge-In, ASR Engine, AEC ON/OFF, Komut, Mic, Speaker) ----
         LinearLayout modeCard = createCard();
-        TextView asrHeader = sectionTitle("SES TANIMA MOTORU (1 DOKUNUŞLA KARŞILAŞTIR)");
+        TextView bargeHeader = sectionTitle("DOĞAL ARAYA GİRME (KOMUT ŞART DEĞİL — KONUŞUNCA ANINDA SUS)");
+        modeCard.addView(bargeHeader, blockLp(0, dp(5)));
+
+        btnNaturalBargeIn = createSmallToggle("Araya Gir (Konuşunca Sus): AÇIK");
+        btnNaturalBargeIn.setBackground(pill(COLOR_GREEN, dp(8)));
+        btnNaturalBargeIn.setOnClickListener(v -> {
+            boolean next = !engine.isNaturalBargeInEnabled();
+            engine.setNaturalBargeInEnabled(next);
+            btnNaturalBargeIn.setText(next
+                    ? "Araya Gir (Konuşunca Sus): AÇIK"
+                    : "Araya Gir (Konuşunca Sus): KAPALI");
+            btnNaturalBargeIn.setBackground(pill(next ? COLOR_GREEN : COLOR_SLATE, dp(8)));
+        });
+        modeCard.addView(btnNaturalBargeIn, blockLp(0, dp(8)));
+
+        TextView asrHeader = sectionTitle("SES TANIMA MOTORU (DEVAM ET & KOMUTLAR)");
         modeCard.addView(asrHeader, blockLp(0, dp(5)));
 
         LinearLayout asrRow = new LinearLayout(this);
@@ -372,9 +419,9 @@ public class MainActivity extends Activity {
 
         root.addView(modeCard, blockLp(0, dp(10)));
 
-        // ---- Card 3: Live Telemetry (Mic Level, AEC Status, Command, Latency ms, 20x Counters) ----
+        // ---- Card 3: Live Telemetry (Mic Level, Silero VAD, AEC Status, Command, Latency ms, Counters) ----
         LinearLayout teleCard = createCard();
-        teleCard.addView(sectionTitle("CANLI SES & AEC ÖLÇÜMLERİ"), blockLp(0, dp(6)));
+        teleCard.addView(sectionTitle("CANLI SES, VAD & AEC ÖLÇÜMLERİ"), blockLp(0, dp(6)));
 
         asrStatusView = monoText("Tanıma Motoru: Yükleniyor...", 0xFFFBBF24, 12f);
         teleCard.addView(asrStatusView, blockLp(0, dp(3)));
@@ -392,7 +439,13 @@ public class MainActivity extends Activity {
         teleCard.addView(rawMicBar, blockLp(0, dp(4)));
 
         cleanMicBar = createLevelBar(0xFF22C55E);
-        teleCard.addView(cleanMicBar, blockLp(0, dp(8)));
+        teleCard.addView(cleanMicBar, blockLp(0, dp(6)));
+
+        vadProbView = monoText("İnsan Sesi (Silero VAD): %0 (Doğal Araya Girme AÇIK)", ACCENT_CYAN, 11.5f);
+        teleCard.addView(vadProbView, blockLp(0, dp(3)));
+
+        vadProbBar = createLevelBar(ACCENT_CYAN);
+        teleCard.addView(vadProbBar, blockLp(0, dp(8)));
 
         liveHeardView = monoText("Canlı Duyulan: (sessiz)", TEXT_MUTED, 13f);
         liveHeardView.setTypeface(Typeface.DEFAULT_BOLD);
@@ -406,7 +459,7 @@ public class MainActivity extends Activity {
         latencyView.setTypeface(Typeface.DEFAULT_BOLD);
         teleCard.addView(latencyView, blockLp(0, dp(6)));
 
-        counterView = monoText("DUR: 0/20 · DEVAM: 0/20 · SUS: 0 · Yankı Red: 0", ACCENT_CYAN, 12f);
+        counterView = monoText("ARAYA GİR: 0 · DUR: 0/20 · DEVAM: 0/20 · SUS: 0 · Yankı: 0", ACCENT_CYAN, 11.5f);
         counterView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         teleCard.addView(counterView);
 
@@ -415,7 +468,7 @@ public class MainActivity extends Activity {
         // ---- Card 4: Live Test Log ----
         LinearLayout logCard = createCard();
         logCard.addView(sectionTitle("TEST KAYDI (CANLI)"), blockLp(0, dp(4)));
-        logView = monoText("Uygulama hazır. 'Mikrofonu Başlat' veya 'Yakut Konuşsun' tuşuna basın.", TEXT_MUTED, 10.5f);
+        logView = monoText("Uygulama hazır. 'Yakut Konuşsun' tuşuna basın — Yakut konuşurken herhangi bir şey söyleyin anında sussun!", TEXT_MUTED, 10.5f);
         logView.setSingleLine(false);
         logCard.addView(logView);
         root.addView(logCard);
@@ -452,6 +505,7 @@ public class MainActivity extends Activity {
     }
 
     private void resetAllCountersAndEngine() {
+        bargeInCount = 0;
         durCount = 0;
         susCount = 0;
         devamCount = 0;
@@ -471,8 +525,8 @@ public class MainActivity extends Activity {
     private void refreshCounters() {
         counterView.setText(String.format(
                 Locale.US,
-                "DUR: %d/20 · DEVAM: %d/20 · SUS: %d · Yankı Red: %d",
-                durCount, devamCount, susCount, echoRejectCount
+                "ARAYA GİR: %d · DUR: %d/20 · DEVAM: %d/20 · SUS: %d · Yankı: %d",
+                bargeInCount, durCount, devamCount, susCount, echoRejectCount
         ));
     }
 
@@ -529,6 +583,17 @@ public class MainActivity extends Activity {
 
         rawMicBar.setProgress(Math.min(100, Math.round(s.rawMicRms * 350f)));
         cleanMicBar.setProgress(Math.min(100, Math.round(s.cleanMicRms * 350f)));
+
+        int vadPct = Math.min(100, Math.max(0, Math.round(s.vadProb * 100f)));
+        vadProbBar.setProgress(vadPct);
+        String vadModeNote = !s.naturalBargeInEnabled
+                ? "KAPALI"
+                : (s.aecMode == AudioRoutingManager.AecMode.AEC_OFF ? "AEC Bekliyor" : "AÇIK");
+        vadProbView.setText(String.format(
+                Locale.US,
+                "İnsan Sesi (Silero VAD): %%%d (Doğal Araya Girme: %s)",
+                vadPct, vadModeNote
+        ));
     }
 
     private void renderStoppedUi() {
@@ -538,6 +603,7 @@ public class MainActivity extends Activity {
         stateBadgeView.setBackground(pill(COLOR_SLATE, dp(8)));
         rawMicBar.setProgress(0);
         cleanMicBar.setProgress(0);
+        vadProbBar.setProgress(0);
     }
 
     private void appendLog(String msg) {

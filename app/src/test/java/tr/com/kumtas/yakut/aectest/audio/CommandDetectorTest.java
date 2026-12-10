@@ -143,4 +143,55 @@ public class CommandDetectorTest {
         assertEquals("süs", VoskGrammarRecognizer.sanitizeVoskText(
                 VoskGrammarRecognizer.extractJsonField("{\"text\": \"s\\u00fcs\"}", "text")));
     }
+
+    @Test
+    public void naturalBargeInRejectsSilenceClicksAndGraceWindowThenTriggers20Cycles() {
+        NaturalBargeInTracker tracker = new NaturalBargeInTracker();
+        long t = 1000L;
+
+        // Start speaking at t=1000
+        assertFalse(tracker.evaluateFrame(0.0f, 0.0f, true, true, t).triggered);
+
+        // During 380ms post-resume grace window, even strong voice ("devam et" tail) must NOT interrupt
+        for (int i = 1; i <= 10; i++) {
+            t += 32L;
+            assertFalse("Grace window must ignore speech tail",
+                    tracker.evaluateFrame(0.95f, 0.08f, true, true, t).triggered);
+        }
+
+        // Advance past grace window (t > 1380)
+        t = 1500L;
+        // 100 frames of 0.000 HW-AEC echo -> ZERO false triggers!
+        for (int i = 0; i < 100; i++) {
+            assertFalse(tracker.evaluateFrame(0.02f, 0.0004f, true, true, t).triggered);
+            t += 32L;
+        }
+
+        // Short 2-frame click/cough -> rejected!
+        assertFalse(tracker.evaluateFrame(0.85f, 0.05f, true, true, t).triggered); t += 32L;
+        assertFalse(tracker.evaluateFrame(0.85f, 0.05f, true, true, t).triggered); t += 32L;
+        assertFalse(tracker.evaluateFrame(0.05f, 0.001f, true, true, t).triggered); t += 32L;
+
+        // Disarmed when AEC is OFF (AEC_OFF comparison mode)
+        for (int i = 0; i < 8; i++) {
+            assertFalse(tracker.evaluateFrame(0.95f, 0.12f, true, false, t).triggered);
+            t += 32L;
+        }
+
+        // 20 consecutive natural barge-in cycles (any human speech cuts in 5 frames = 160 ms!)
+        for (int cycle = 1; cycle <= 20; cycle++) {
+            // Start speaking, pass 380ms grace
+            tracker.evaluateFrame(0f, 0f, false, true, t); t += 100L;
+            tracker.evaluateFrame(0f, 0f, true, true, t); t += 420L;
+
+            boolean fired = false;
+            for (int f = 1; f <= 5; f++) {
+                NaturalBargeInTracker.Decision d = tracker.evaluateFrame(0.88f, 0.04f, true, true, t);
+                if (f < 5) assertFalse("Should wait for 5 frames on cycle " + cycle, d.triggered);
+                else fired = d.triggered;
+                t += 32L;
+            }
+            assertTrue("Cycle " + cycle + " natural barge-in must fire on frame 5", fired);
+        }
+    }
 }

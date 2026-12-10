@@ -138,6 +138,7 @@ jobs:
               names = z.namelist()
               required = [
                   'assets/speech/yakut_test_tr.wav',
+                  'assets/vad/silero_vad.onnx',
                   'assets/seda-tr/encoder.int8.onnx',
                   'assets/seda-tr/decoder.onnx',
                   'assets/seda-tr/joiner.int8.onnx',

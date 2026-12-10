@@ -65,6 +65,8 @@ public final class FullDuplexAecTestEngine {
         public final int aecDelayMs;
         public final float rawMicRms;
         public final float cleanMicRms;
+        public final float vadProb;
+        public final boolean naturalBargeInEnabled;
         public final float speechProgress01;
         public final long micUptimeSec;
 
@@ -76,6 +78,7 @@ public final class FullDuplexAecTestEngine {
                 boolean hwNsAvailable, boolean hwNsEnabled,
                 double erleDb, double erlDb, int aecDelayMs,
                 float rawMicRms, float cleanMicRms,
+                float vadProb, boolean naturalBargeInEnabled,
                 float speechProgress01, long micUptimeSec
         ) {
             this.micRunning = micRunning;
@@ -93,6 +96,8 @@ public final class FullDuplexAecTestEngine {
             this.aecDelayMs = aecDelayMs;
             this.rawMicRms = rawMicRms;
             this.cleanMicRms = cleanMicRms;
+            this.vadProb = vadProb;
+            this.naturalBargeInEnabled = naturalBargeInEnabled;
             this.speechProgress01 = speechProgress01;
             this.micUptimeSec = micUptimeSec;
         }
@@ -104,6 +109,7 @@ public final class FullDuplexAecTestEngine {
         void onLiveTranscript(String partialText);
         void onCommandAction(CommandDetector.Command command, String label, String heardText,
                              long acousticCutMs, long execCutMs, boolean affectedPlayback);
+        void onNaturalBargeIn(float vadProb, long acousticCutMs, long execCutMs);
         void onEchoRejected(String rejectedText);
         void onLogEvent(String message);
     }
@@ -112,6 +118,7 @@ public final class FullDuplexAecTestEngine {
     private final Listener listener;
     private final AudioRoutingManager routingManager;
     private final DualAsrCommandManager asrManager;
+    private final SileroBargeInDetector sileroVad;
     private final short[] testSpeechPcm;
 
     private final ExecutorService audioThread = Executors.newSingleThreadExecutor(r -> new Thread(() -> {
@@ -140,8 +147,10 @@ public final class FullDuplexAecTestEngine {
     private boolean pendingRewindOnPause = false;
     private int fadeInRemaining = 0;
 
-    // Acoustic onset tracking for honest cut-latency measurement
+    // Acoustic onset & deduplication tracking
     private volatile long lastVoiceBurstOnsetMs = 0L;
+    private volatile long lastNaturalBargeInMs = 0L;
+    private volatile long lastResumeCommandMs = 0L;
     private volatile long micStartedAtMs = 0L;
 
     public FullDuplexAecTestEngine(Context context, Listener listener) {
@@ -149,6 +158,18 @@ public final class FullDuplexAecTestEngine {
         this.listener = listener;
         this.routingManager = new AudioRoutingManager(appContext);
         this.testSpeechPcm = TestSpeechLoader.load16kMonoPcm(appContext);
+
+        this.sileroVad = new SileroBargeInDetector(appContext, new SileroBargeInDetector.Callback() {
+            @Override
+            public void onVadReady(boolean ready, String statusText) {
+                postLog("VAD: " + statusText);
+            }
+
+            @Override
+            public void onNaturalBargeIn(float vadProb, long speechOnsetMs, long detectedMs) {
+                handleNaturalBargeIn(vadProb, speechOnsetMs, detectedMs);
+            }
+        });
 
         this.asrManager = new DualAsrCommandManager(
                 appContext,
@@ -182,6 +203,11 @@ public final class FullDuplexAecTestEngine {
 
                     @Override
                     public void onNonCommandSettled(String heardText) {
+                        // Suppress harmless leftover "et" right after "devam et" resumed playback
+                        long now = SystemClock.elapsedRealtime();
+                        if ("et".equalsIgnoreCase(heardText.trim()) && (now - lastResumeCommandMs) < 1600L) {
+                            return;
+                        }
                         postLog("Duyulan (komut değil): \"" + heardText + "\"");
                     }
                 },
@@ -244,6 +270,15 @@ public final class FullDuplexAecTestEngine {
         });
     }
 
+    public boolean isNaturalBargeInEnabled() {
+        return sileroVad.isEnabled();
+    }
+
+    public void setNaturalBargeInEnabled(boolean enabled) {
+        sileroVad.setEnabled(enabled);
+        postLog("Doğal araya girme (konuşunca sus): " + (enabled ? "AÇIK (komut şart değil)" : "KAPALI (sadece DUR/SUS)"));
+    }
+
     public boolean isCommandRecognitionEnabled() {
         return asrManager.isEnabled();
     }
@@ -259,6 +294,7 @@ public final class FullDuplexAecTestEngine {
 
     public void setMicBoostMultiplier(float mult, String label) {
         asrManager.setMicBoostMultiplier(mult);
+        sileroVad.setMicBoostMultiplier(mult);
         postLog("Mikrofon hassasiyeti: " + label + " (" + String.format("%.1fx", mult) + ")");
     }
 
@@ -275,7 +311,9 @@ public final class FullDuplexAecTestEngine {
         if (mode == null || mode == this.aecMode) return;
         this.aecMode = mode;
         asrManager.resetState();
-        postLog("AEC Modu değiştirildi: " + mode.label);
+        sileroVad.resetState();
+        postLog("AEC Modu değiştirildi: " + mode.label
+                + (mode == AudioRoutingManager.AecMode.AEC_OFF ? " (Doğal araya girme AEC kapalıyken otomatik durur)" : ""));
         if (micRunning.get() && !released.get()) {
             int myGen = loopGeneration.incrementAndGet();
             audioThread.execute(() -> runDuplexLoop(myGen));
@@ -287,6 +325,7 @@ public final class FullDuplexAecTestEngine {
         if (!micRunning.compareAndSet(false, true)) return;
         micStartedAtMs = SystemClock.elapsedRealtime();
         asrManager.resetState();
+        sileroVad.resetState();
         int myGen = loopGeneration.incrementAndGet();
         postLog("Mikrofon ve ses döngüsü başlatılıyor (" + aecMode.label + ")...");
         audioThread.execute(() -> runDuplexLoop(myGen));
@@ -301,6 +340,7 @@ public final class FullDuplexAecTestEngine {
         }
         routingManager.release();
         asrManager.resetState();
+        sileroVad.resetState();
         postLog("Mikrofon ve hoparlör güvenle kapatıldı.");
     }
 
@@ -363,7 +403,10 @@ public final class FullDuplexAecTestEngine {
             pendingRewindOnPause = false;
         }
         lastVoiceBurstOnsetMs = 0L;
+        lastNaturalBargeInMs = 0L;
+        lastResumeCommandMs = 0L;
         asrManager.resetState();
+        sileroVad.resetState();
         postLog("Test sıfırlandı (konuşma başa alındı).");
     }
 
@@ -375,11 +418,26 @@ public final class FullDuplexAecTestEngine {
             playing = false;
             paused = false;
         }
+        sileroVad.close();
         asrManager.close();
         routingManager.release();
         audioThread.shutdownNow();
         asrSwitchThread.shutdownNow();
         eventThread.shutdownNow();
+    }
+
+    private void handleNaturalBargeIn(float vadProb, long speechOnsetMs, long detectedMs) {
+        boolean wasSpeaking = pauseSpeaking("Doğal araya girme (insan sesi)");
+        if (!wasSpeaking) return;
+        long afterCut = SystemClock.elapsedRealtime();
+        lastNaturalBargeInMs = afterCut;
+        long execCutMs = Math.max(1L, afterCut - detectedMs);
+        long acousticCutMs = (speechOnsetMs > 0L && (afterCut - speechOnsetMs) <= 2000L)
+                ? Math.max(execCutMs, afterCut - speechOnsetMs)
+                : Math.max(execCutMs, 160L);
+        if (!released.get()) {
+            eventThread.execute(() -> listener.onNaturalBargeIn(vadProb, acousticCutMs, execCutMs));
+        }
     }
 
     private void handleVoiceCommand(CommandDetector.Command cmd, String label, String heardText, long detectedMs) {
@@ -389,6 +447,10 @@ public final class FullDuplexAecTestEngine {
         long execCutMs = -1L;
 
         if (cmd == CommandDetector.Command.STOP_DUR || cmd == CommandDetector.Command.STOP_SUS) {
+            // If natural barge-in already paused Yakut <800ms ago for the same utterance, avoid duplicate noise
+            if ((now - lastNaturalBargeInMs) < 800L && !isSpeaking()) {
+                return;
+            }
             boolean wasSpeaking = pauseSpeaking("Sesli komut: " + label);
             long afterCut = SystemClock.elapsedRealtime();
             affected = wasSpeaking;
@@ -404,14 +466,17 @@ public final class FullDuplexAecTestEngine {
         } else if (cmd == CommandDetector.Command.RESUME_DEVAM) {
             if (!isSpeaking()) {
                 affected = resumeSpeaking("Sesli komut: DEVAM ET");
-                execCutMs = Math.max(1L, SystemClock.elapsedRealtime() - detectedMs);
+                lastResumeCommandMs = SystemClock.elapsedRealtime();
+                execCutMs = Math.max(1L, lastResumeCommandMs - detectedMs);
             }
         }
 
         final boolean fAffected = affected;
         final long fAcousticMs = acousticCutMs;
         final long fExecMs = execCutMs;
-        eventThread.execute(() -> listener.onCommandAction(cmd, label, heardText, fAcousticMs, fExecMs, fAffected));
+        if (!released.get()) {
+            eventThread.execute(() -> listener.onCommandAction(cmd, label, heardText, fAcousticMs, fExecMs, fAffected));
+        }
     }
 
     private void postLog(String msg) {
@@ -707,7 +772,10 @@ public final class FullDuplexAecTestEngine {
                         inVoiceBurst = false;
                     }
 
-                    // ---- C. Stream every 40ms post-AEC chunk continuously into active Turkish ASR engine ----
+                    // ---- C. Feed 10ms post-AEC frame into Silero VAD (natural barge-in) & 40ms chunks into Turkish ASR ----
+                    boolean aecProtected = (mode != AudioRoutingManager.AecMode.AEC_OFF);
+                    sileroVad.offerFrame10ms(cleanNorm, speakingNow, aecProtected);
+
                     System.arraycopy(cleanNorm, 0, streamAccum, streamAccumPos, FRAME_16K);
                     streamAccumPos += FRAME_16K;
                     if (streamAccumPos >= streamAccum.length) {
@@ -736,7 +804,9 @@ public final class FullDuplexAecTestEngine {
                                 hwAecAvailable, hwAecEnabled,
                                 hwNsAvailable, hwNsEnabled,
                                 erleDb, erlDb, aecDelayMs,
-                                rawRms, cleanRms, prog, upSec
+                                rawRms, cleanRms,
+                                sileroVad.getLastVadProb(), sileroVad.isEnabled(),
+                                prog, upSec
                         );
                         eventThread.execute(() -> listener.onTelemetry(snap));
                     }
