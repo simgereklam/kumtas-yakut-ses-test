@@ -124,12 +124,13 @@ jobs:
                   print(f"::error::APK badging missing expected token: {token}")
                   raise SystemExit(1)
 
-          m_min = re.search(r"sdkVersion:'(\d+)'", badging)
-          m_tgt = re.search(r"targetSdkVersion:'(\d+)'", badging)
+          m_min = re.search(r"(?:^|\n)(?:min)?sdkVersion:\s*'?(\d+)'?", badging, re.IGNORECASE)
+          m_tgt = re.search(r"targetSdkVersion:\s*'?(\d+)'?", badging, re.IGNORECASE)
           min_sdk = int(m_min.group(1)) if m_min else -1
           tgt_sdk = int(m_tgt.group(1)) if m_tgt else -1
           if min_sdk <= 0 or min_sdk > 33 or tgt_sdk < 33:
-              print(f"::error::Unexpected SDK compatibility: minSdk={min_sdk}, targetSdk={tgt_sdk}")
+              sdk_lines = [l for l in badging.splitlines() if 'sdk' in l.lower()]
+              print(f"::error::Unexpected SDK compatibility: minSdk={min_sdk}, targetSdk={tgt_sdk}, lines={sdk_lines}")
               raise SystemExit(1)
           print(f"::notice::Verified APK: package=tr.com.kumtas.yakut.aectest, label=Kumtaş Yakut Ses Test, minSdk={min_sdk}, targetSdk={tgt_sdk} (Android 13 compatible)")
 
