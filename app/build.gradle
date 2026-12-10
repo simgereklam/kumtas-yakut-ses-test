@@ -108,7 +108,10 @@ gradle.taskGraph.afterTask { Task t, TaskState s ->
 }
 
 tasks.configureEach { task ->
-    if (task.name.startsWith('merge') && task.name.endsWith('Assets')) {
+    if (task.name.endsWith('AarMetadata')) {
+        task.enabled = false
+    }
+    if (task.name == 'preBuild' || (task.name.startsWith('merge') && task.name.endsWith('Assets'))) {
         task.dependsOn(tasks.named('bundleSedaTurkishModel'))
     }
 }
