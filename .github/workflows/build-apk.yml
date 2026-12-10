@@ -1,0 +1,141 @@
+name: Kumtas Yakut Ses Test APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Install Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+
+      - name: Generate Bundled 16kHz Turkish Test Speech WAV (Offline, Zero Stop/Resume Words)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng > /dev/null
+          python3 -m pip install -q edge-tts gTTS
+          mkdir -p app/src/main/assets/speech
+          python3 - <<'PY'
+          import asyncio, subprocess, wave
+          from pathlib import Path
+
+          TEXT = (
+              "Merhaba, ben Kumtaş İnşaat sesli asistanınız Yakut. "
+              "Şu anda mikrofon ve yankı engelleme sistemini birlikte test ediyoruz. "
+              "İstanbul genelinde güvenli, modern ve yüksek kaliteli yaşam alanları inşa ediyoruz. "
+              "Kentsel dönüşüm projelerimizde sağlam mühendislik ilkeleri ve güncel yapı teknolojileri önceliğimizdir. "
+              "Bahçelievler, Bakırköy, Bağcılar, Avcılar ve çevre ilçelerde yüzlerce aileye yeni yuvalar kazandırdık. "
+              "Bu test konuşması boyunca hoparlör açık kalacak, mikrofon sizi kesintisiz dinleyecek ve sesli komutlarınız anında algılanacaktır. "
+              "Mühendislik ekibimiz her projede zemin etüdü, statik hesaplama, ısı yalıtımı ve estetik mimariyi titizlikle planlar. "
+              "Konforlu, ferah, depreme dayanıklı binalar üretmek temel hedefimizdir."
+          )
+          low = TEXT.lower()
+          for forbidden in ("dur", "sus", "devam"):
+              assert forbidden not in low, f"Forbidden token in test speech: {forbidden}"
+
+          mp3_path = Path("/tmp/yakut_test_tr.mp3")
+          wav_path = Path("app/src/main/assets/speech/yakut_test_tr.wav")
+
+          generated = False
+          # 1. Primary: Microsoft Neural Turkish Emel voice via edge-tts
+          try:
+              import edge_tts
+              async def gen_edge():
+                  comm = edge_tts.Communicate(TEXT, voice="tr-TR-EmelNeural", rate="+0%")
+                  await comm.save(str(mp3_path))
+              asyncio.run(gen_edge())
+              if mp3_path.is_file() and mp3_path.stat().st_size > 20_000:
+                  subprocess.run(
+                      ["ffmpeg", "-y", "-i", str(mp3_path), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
+                      check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                  )
+                  generated = True
+                  print("Generated Turkish test speech with edge-tts (tr-TR-EmelNeural).")
+          except Exception as e:
+              print(f"edge-tts failed, trying gTTS fallback: {e}")
+
+          # 2. Fallback: Google Translate Turkish TTS (gTTS)
+          if not generated:
+              try:
+                  from gtts import gTTS
+                  gTTS(text=TEXT, lang="tr").save(str(mp3_path))
+                  if mp3_path.is_file() and mp3_path.stat().st_size > 20_000:
+                      subprocess.run(
+                          ["ffmpeg", "-y", "-i", str(mp3_path), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
+                          check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                      )
+                      generated = True
+                      print("Generated Turkish test speech with gTTS (tr).")
+              except Exception as e:
+                  print(f"gTTS failed, trying espeak-ng fallback: {e}")
+
+          # 3. Last-resort offline fallback: espeak-ng Turkish
+          if not generated:
+              raw_wav = Path("/tmp/espeak_tr.wav")
+              subprocess.run(["espeak-ng", "-v", "tr", "-s", "145", "-w", str(raw_wav), TEXT], check=True)
+              subprocess.run(
+                  ["ffmpeg", "-y", "-i", str(raw_wav), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
+                  check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+              )
+              generated = True
+              print("Generated Turkish test speech with espeak-ng (tr).")
+
+          assert wav_path.is_file(), "WAV output missing"
+          with wave.open(str(wav_path), "rb") as w:
+              sr = w.getframerate()
+              ch = w.getnchannels()
+              sw = w.getsampwidth()
+              dur = w.getnframes() / float(sr)
+              print(f"Verified yakut_test_tr.wav: {sr} Hz, {ch} ch, {sw*8}-bit, {dur:.1f}s ({wav_path.stat().st_size/1024:.1f} KB)")
+              assert sr == 16000 and ch == 1 and sw == 2 and dur >= 20.0
+          PY
+
+      - name: Run Unit Tests & Build Debug APK
+        run: gradle testDebugUnitTest assembleDebug
+
+      - name: Verify APK Package, Android 13 Compatibility & Native Audio Libraries
+        run: |
+          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          BADGING=$("$AAPT2" dump badging app/build/outputs/apk/debug/app-debug.apk)
+          echo "$BADGING" | head -n 15
+          echo "$BADGING" | grep -q "name='tr.com.kumtas.yakut.aectest'"
+          echo "$BADGING" | grep -q "application-label:'Kumtaş Yakut Ses Test'"
+          echo "$BADGING" | grep -q "sdkVersion:'24'"
+          echo "$BADGING" | grep -q "targetSdkVersion:'35'"
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as z:
+              names = z.namelist()
+              required = [
+                  'assets/speech/yakut_test_tr.wav',
+                  'assets/seda-tr/encoder.int8.onnx',
+                  'assets/seda-tr/decoder.onnx',
+                  'assets/seda-tr/joiner.int8.onnx',
+                  'assets/seda-tr/tokens.txt',
+                  'lib/arm64-v8a/libwebrtc_aec3_jni.so',
+                  'lib/arm64-v8a/libsherpa-onnx-jni.so',
+              ]
+              for r in required:
+                  assert r in names, f'Missing required APK entry: {r}'
+              print(f'APK verification PASSED! ({len(names)} entries, arm64-v8a WebRTC AEC3 + sherpa-onnx + Seda TR + 16kHz Turkish speech verified)')
+          PY
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk KumtasYakutSesTest.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KumtasYakutSesTest-APK
+          path: KumtasYakutSesTest.apk

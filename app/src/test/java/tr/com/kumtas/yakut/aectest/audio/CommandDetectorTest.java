@@ -1,0 +1,103 @@
+package tr.com.kumtas.yakut.aectest.audio;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * Unit tests verifying 20x consecutive "dur" / "devam et" cycles, separate "sus" detection,
+ * loudspeaker echo rejection, and WAV PCM16 parsing.
+ */
+public class CommandDetectorTest {
+
+    @Test
+    public void twentyConsecutiveDurAndDevamEtCyclesNeverStall() {
+        CommandDetector detector = new CommandDetector();
+        long t = 1000L;
+        for (int cycle = 1; cycle <= 25; cycle++) {
+            // While Yakut is speaking, user says "dur"
+            CommandDetector.DetectionResult stop = detector.evaluate("dur", true, false, t);
+            assertEquals("Cycle " + cycle + " DUR failed", CommandDetector.Command.STOP_DUR, stop.command);
+            assertEquals("DUR", stop.matchedPhrase);
+
+            // Immediately (even 100ms later!) while paused, user says "devam et"
+            t += 100L;
+            CommandDetector.DetectionResult resume = detector.evaluate("devam et", false, true, t);
+            assertEquals("Cycle " + cycle + " DEVAM ET failed", CommandDetector.Command.RESUME_DEVAM, resume.command);
+            assertEquals("DEVAM ET", resume.matchedPhrase);
+
+            t += 400L;
+        }
+    }
+
+    @Test
+    public void separateSusCommandStopsPlayback() {
+        CommandDetector detector = new CommandDetector();
+        CommandDetector.DetectionResult r1 = detector.evaluate("sus", true, false, 1000L);
+        assertEquals(CommandDetector.Command.STOP_SUS, r1.command);
+        assertEquals("SUS", r1.matchedPhrase);
+
+        CommandDetector.DetectionResult r2 = detector.evaluate("süs", true, false, 1600L);
+        assertEquals(CommandDetector.Command.STOP_SUS, r2.command);
+
+        CommandDetector.DetectionResult r3 = detector.evaluate("sustur", true, false, 2200L);
+        assertEquals(CommandDetector.Command.STOP_SUS, r3.command);
+    }
+
+    @Test
+    public void loudspeakerTestSpeechEchoIsRejectedAndNeverTriggersCommand() {
+        CommandDetector detector = new CommandDetector();
+        String[] echoSnippets = {
+                "Merhaba ben Kumtaş İnşaat sesli asistanınız Yakut",
+                "Şu anda mikrofon ve yankı engelleme sistemini birlikte test ediyoruz",
+                "Kentsel dönüşüm projelerimizde sağlam mühendislik ilkeleri",
+                "Bahçelievler Bakırköy Bağcılar Avcılar",
+                "Konforlu ferah depreme dayanıklı binalar"
+        };
+        long t = 5000L;
+        for (String s : echoSnippets) {
+            CommandDetector.DetectionResult res = detector.evaluate(s, true, false, t);
+            assertEquals("Echo should never fire command: " + s, CommandDetector.Command.NONE, res.command);
+            assertTrue("Echo should be flagged as echo: " + s, res.rejectedAsEcho);
+            t += 500L;
+        }
+    }
+
+    @Test
+    public void testSpeechTextContainsZeroForbiddenCommands() {
+        String norm = CommandDetector.normalizeTurkish(TestSpeechLoader.TEST_SPEECH_TEXT);
+        assertFalse(norm.contains("dur"));
+        assertFalse(norm.contains("sus"));
+        assertFalse(norm.contains("devam"));
+    }
+
+    @Test
+    public void resumeIsIgnoredWhileAlreadySpeaking() {
+        CommandDetector detector = new CommandDetector();
+        CommandDetector.DetectionResult res = detector.evaluate("devam et", true, false, 1000L);
+        assertEquals(CommandDetector.Command.NONE, res.command);
+    }
+
+    @Test
+    public void parsesStandardWavPcm16HeaderCleanly() {
+        byte[] wav = new byte[44 + 6];
+        wav[0] = 'R'; wav[1] = 'I'; wav[2] = 'F'; wav[3] = 'F';
+        wav[8] = 'W'; wav[9] = 'A'; wav[10] = 'V'; wav[11] = 'E';
+        wav[12] = 'f'; wav[13] = 'm'; wav[14] = 't'; wav[15] = ' ';
+        wav[16] = 16; // fmt chunk size = 16 -> ends at 36
+        wav[36] = 'd'; wav[37] = 'a'; wav[38] = 't'; wav[39] = 'a';
+        wav[40] = 6; // 3 samples = 6 bytes
+        // Sample 0 = 1000 (0x03E8), Sample 1 = -1000 (0xFC18), Sample 2 = 0
+        wav[44] = (byte) 0xE8; wav[45] = (byte) 0x03;
+        wav[46] = (byte) 0x18; wav[47] = (byte) 0xFC;
+        wav[48] = 0; wav[49] = 0;
+
+        short[] pcm = TestSpeechLoader.parseWavPcm16(wav);
+        assertEquals(3, pcm.length);
+        assertEquals(1000, pcm[0]);
+        assertEquals(-1000, pcm[1]);
+        assertEquals(0, pcm[2]);
+    }
+}

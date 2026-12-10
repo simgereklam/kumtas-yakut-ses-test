@@ -1,0 +1,114 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Download official sherpa-onnx static-link-onnxruntime Android AAR for offline streaming Turkish Seda ASR
+def sherpaAarVersion = '2.0.3'
+def sherpaAarFile = file("${rootProject.projectDir}/.gradle/sherpa-deps/sherpa-onnx-static-link-onnxruntime-${sherpaAarVersion}.aar")
+def sherpaAarUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${sherpaAarVersion}/sherpa-onnx-static-link-onnxruntime-${sherpaAarVersion}.aar"
+
+if (!sherpaAarFile.exists() || sherpaAarFile.length() < 10_000_000L) {
+    sherpaAarFile.parentFile.mkdirs()
+    def tmpAar = file("${sherpaAarFile.absolutePath}.tmp")
+    def proc = new ProcessBuilder('curl', '-fsSL', '--retry', '3', '-o', tmpAar.absolutePath, sherpaAarUrl)
+            .inheritIO()
+            .start()
+    def exitCode = proc.waitFor()
+    if (exitCode != 0 || !tmpAar.exists() || tmpAar.length() < 10_000_000L) {
+        tmpAar.delete()
+        println "::error::Failed to download sherpa-onnx AAR from ${sherpaAarUrl} (exit=${exitCode})"
+        throw new GradleException("Failed to download sherpa-onnx Android AAR from ${sherpaAarUrl} (exit=${exitCode})")
+    }
+    tmpAar.renameTo(sherpaAarFile)
+}
+
+def sedaAssetsRoot = file("$buildDir/generated/seda-assets")
+def sedaModelDir = file("$sedaAssetsRoot/seda-tr")
+
+tasks.register('bundleSedaTurkishModel') {
+    doLast {
+        sedaModelDir.mkdirs()
+        def base = 'https://huggingface.co/atasoglu/seda-v0.2-tiny/resolve/main'
+        def filesMap = [
+            'encoder.int8.onnx': "${base}/c16/encoder.int8.onnx",
+            'decoder.onnx'     : "${base}/c16/decoder.onnx",
+            'joiner.int8.onnx' : "${base}/c16/joiner.int8.onnx",
+            'tokens.txt'       : "${base}/tokens.txt",
+        ]
+        filesMap.each { localName, remoteUrl ->
+            def target = new File(sedaModelDir, localName)
+            if (!target.exists() || target.length() < 100L) {
+                def tmp = new File(sedaModelDir, localName + '.tmp')
+                def proc = new ProcessBuilder('curl', '-fsSL', '--retry', '3', '-o', tmp.absolutePath, remoteUrl)
+                        .inheritIO()
+                        .start()
+                def code = proc.waitFor()
+                if (code != 0 || !tmp.exists() || tmp.length() < 100L) {
+                    tmp.delete()
+                    println "::error::Failed to download Seda file ${remoteUrl} (exit=${code})"
+                    throw new GradleException("Failed to download Seda Turkish model file ${remoteUrl} (exit=${code})")
+                }
+                tmp.renameTo(target)
+            }
+        }
+    }
+}
+
+android {
+    namespace 'tr.com.kumtas.yakut.aectest'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'tr.com.kumtas.yakut.aectest'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '1.0-aectest'
+
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+    }
+
+    sourceSets {
+        main {
+            assets.srcDirs += "$buildDir/generated/seda-assets"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+
+    androidResources {
+        noCompress += ['wav', 'onnx', 'txt']
+    }
+
+    packaging {
+        jniLibs {
+            pickFirsts += ['**/libc++_shared.so', '**/libonnxruntime.so']
+        }
+    }
+}
+
+dependencies {
+    implementation 'cn.enaium.webrtc:webrtc-aec3-kmp-android:1.0.4-rolling.pRJneQThJ'
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
+    implementation files(sherpaAarFile)
+    testImplementation 'junit:junit:4.13.2'
+}
+
+gradle.taskGraph.afterTask { Task t, TaskState s ->
+    if (s.failure != null) {
+        Throwable c = s.failure
+        while (c.cause != null) c = c.cause
+        println "::error::Gradle ${t.path} failed: ${s.failure.message} | Root: ${c.class.simpleName}: ${c.message}"
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name.startsWith('merge') && task.name.endsWith('Assets')) {
+        task.dependsOn(tasks.named('bundleSedaTurkishModel'))
+    }
+}
