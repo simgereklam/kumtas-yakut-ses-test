@@ -49,12 +49,12 @@ jobs:
           wav_path = Path("app/src/main/assets/speech/yakut_test_tr.wav")
 
           generated = False
-          # 1. Primary: Microsoft Neural Turkish Emel voice via edge-tts
+          # 1. Primary: Microsoft Neural Turkish Emel voice via edge-tts (strict 20s timeout)
           try:
               import edge_tts
               async def gen_edge():
                   comm = edge_tts.Communicate(TEXT, voice="tr-TR-EmelNeural", rate="+0%")
-                  await comm.save(str(mp3_path))
+                  await asyncio.wait_for(comm.save(str(mp3_path)), timeout=20.0)
               asyncio.run(gen_edge())
               if mp3_path.is_file() and mp3_path.stat().st_size > 20_000:
                   subprocess.run(
@@ -64,13 +64,13 @@ jobs:
                   generated = True
                   print("Generated Turkish test speech with edge-tts (tr-TR-EmelNeural).")
           except Exception as e:
-              print(f"edge-tts failed, trying gTTS fallback: {e}")
+              print(f"edge-tts failed or timed out, trying gTTS fallback: {e}")
 
-          # 2. Fallback: Google Translate Turkish TTS (gTTS)
+          # 2. Fallback: Google Translate Turkish TTS (gTTS, strict 20s timeout)
           if not generated:
               try:
                   from gtts import gTTS
-                  gTTS(text=TEXT, lang="tr").save(str(mp3_path))
+                  gTTS(text=TEXT, lang="tr", timeout=20).save(str(mp3_path))
                   if mp3_path.is_file() and mp3_path.stat().st_size > 20_000:
                       subprocess.run(
                           ["ffmpeg", "-y", "-i", str(mp3_path), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
