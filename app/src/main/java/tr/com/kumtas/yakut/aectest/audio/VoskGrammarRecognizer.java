@@ -308,7 +308,9 @@ public final class VoskGrammarRecognizer implements TurkishCommandEngine {
     private File ensureModelExtracted() throws IOException {
         File targetDir = new File(appContext.getFilesDir(), EXTRACT_DIR_NAME);
         File marker = new File(targetDir, READY_MARKER);
-        if (marker.isFile() && new File(targetDir, "am/final.mdl").isFile()) {
+        boolean hasMdl = new File(targetDir, "am/final.mdl").isFile()
+                || new File(targetDir, "final.mdl").isFile();
+        if (marker.isFile() && hasMdl) {
             return targetDir;
         }
 

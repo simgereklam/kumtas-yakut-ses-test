@@ -62,8 +62,12 @@ def voskModelDir = file("$voskAssetsRoot/vosk-tr")
 tasks.register('bundleVoskTurkishModel') {
     doLast {
         def manifestFile = new File(voskModelDir, 'manifest.txt')
-        def amFile = new File(voskModelDir, 'am/final.mdl')
-        if (manifestFile.isFile() && amFile.isFile() && amFile.length() > 1_000_000L) {
+        def hasModel = {
+            def f1 = new File(voskModelDir, 'am/final.mdl')
+            def f2 = new File(voskModelDir, 'final.mdl')
+            return (f1.isFile() && f1.length() > 1_000_000L) || (f2.isFile() && f2.length() > 1_000_000L)
+        }
+        if (manifestFile.isFile() && hasModel()) {
             return
         }
 
@@ -108,7 +112,7 @@ tasks.register('bundleVoskTurkishModel') {
                 def entry = entries.nextElement()
                 if (entry.isDirectory()) continue
                 def name = entry.name.replace('\\', '/')
-                // Strip leading "vosk-model-small-tr-0.3/" folder so am/, conf/, graph/, ivector/ sit directly in assets/vosk-tr/
+                // Strip leading "vosk-model-small-tr-0.3/" folder so model files sit directly in assets/vosk-tr/
                 int slash = name.indexOf('/')
                 def rel = (slash >= 0) ? name.substring(slash + 1) : name
                 if (rel.isEmpty() || rel.contains('..')) continue
@@ -122,13 +126,13 @@ tasks.register('bundleVoskTurkishModel') {
                 relPaths << rel
             }
         }
-        if (relPaths.isEmpty() || !amFile.isFile()) {
-            println "::error::Unpacked Vosk TR model missing am/final.mdl"
+        if (relPaths.isEmpty() || !hasModel()) {
+            println "::error::Unpacked Vosk TR model missing final.mdl (files=${relPaths.take(12)})"
             throw new GradleException("Unpacked Vosk TR model invalid")
         }
         relPaths.sort()
         manifestFile.setText(relPaths.join('\n') + '\n', 'UTF-8')
-        println "Bundled Vosk TR model (${relPaths.size()} files) into ${voskModelDir}"
+        println "Bundled Vosk TR model (${relPaths.size()} files: ${relPaths.take(8)}) into ${voskModelDir}"
     }
 }
 

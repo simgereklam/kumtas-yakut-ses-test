@@ -143,7 +143,6 @@ jobs:
                   'assets/seda-tr/joiner.int8.onnx',
                   'assets/seda-tr/tokens.txt',
                   'assets/vosk-tr/manifest.txt',
-                  'assets/vosk-tr/am/final.mdl',
                   'lib/arm64-v8a/libwebrtc_aec3_jni.so',
                   'lib/arm64-v8a/libsherpa-onnx-jni.so',
                   'lib/arm64-v8a/libvosk.so',
@@ -153,6 +152,9 @@ jobs:
                   if r not in names:
                       print(f"::error::Missing required APK entry: {r}")
                       raise SystemExit(1)
+              if 'assets/vosk-tr/am/final.mdl' not in names and 'assets/vosk-tr/final.mdl' not in names:
+                  print("::error::Missing Vosk acoustic model (assets/vosk-tr/[am/]final.mdl)")
+                  raise SystemExit(1)
               enc_size = z.getinfo('assets/seda-tr/encoder.int8.onnx').file_size
               if enc_size < 20_000_000:
                   print(f"::error::Expected FULL 66M Seda encoder.int8.onnx (>20 MB), got {enc_size} bytes")
