@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
     private final SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
     private final Deque<String> logLines = new ArrayDeque<>(40);
 
+    private android.widget.VideoView homeVideo;
     private FullDuplexAecTestEngine engine;
     private boolean pendingStartSpeakingAfterPerm = false;
 
@@ -248,6 +249,28 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(12), dp(10), dp(12), dp(18));
+
+        android.widget.FrameLayout hero = new android.widget.FrameLayout(this);
+        homeVideo = new android.widget.VideoView(this);
+        if (Build.VERSION.SDK_INT >= 26) homeVideo.setAudioFocusRequest(android.media.AudioManager.AUDIOFOCUS_NONE);
+        hero.addView(homeVideo, new android.widget.FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        homeVideo.setVideoURI(android.net.Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.yakut_anasayfa));
+        homeVideo.setOnPreparedListener(mp -> {
+            mp.setVolume(0f, 0f);
+            mp.setLooping(true);
+            homeVideo.start();
+        });
+        TextView brand = new TextView(this);
+        brand.setText("KUMTAŞ İNŞAAT");
+        brand.setTextColor(0xFF10243D);
+        brand.setTextSize(20);
+        brand.setTypeface(Typeface.DEFAULT_BOLD);
+        brand.setPadding(dp(12), dp(8), dp(12), dp(8));
+        brand.setBackground(pill(0xEEFFFFFF, dp(8)));
+        android.widget.FrameLayout.LayoutParams brandLp = new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        brandLp.topMargin = dp(12);
+        hero.addView(brand, brandLp);
+        root.addView(hero, new LinearLayout.LayoutParams(-1, dp(240)));
 
         // ---- Header ----
         LinearLayout headerRow = new LinearLayout(this);
@@ -657,7 +680,14 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (homeVideo != null) homeVideo.start();
+    }
+
+    @Override
     protected void onStop() {
+        if (homeVideo != null) homeVideo.pause();
         super.onStop();
         if (engine != null && engine.isMicRunning()) {
             engine.stopMic();
@@ -668,6 +698,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (homeVideo != null) homeVideo.stopPlayback();
         if (engine != null) {
             engine.release();
             engine = null;
