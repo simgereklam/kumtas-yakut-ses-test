@@ -270,7 +270,7 @@ public class MainActivity extends Activity {
         android.widget.FrameLayout.LayoutParams brandLp = new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         brandLp.topMargin = dp(12);
         hero.addView(brand, brandLp);
-        root.addView(hero, new LinearLayout.LayoutParams(-1, dp(240)));
+        
 
         // ---- Header ----
         LinearLayout headerRow = new LinearLayout(this);
@@ -292,7 +292,17 @@ public class MainActivity extends Activity {
         stateBadgeView.setPadding(dp(10), dp(4), dp(10), dp(4));
         stateBadgeView.setBackground(pill(COLOR_SLATE, dp(8)));
         headerRow.addView(stateBadgeView);
+        Button menu = createBigButton("☰ Menü", COLOR_BLUE);
+        headerRow.addView(menu);
         root.addView(headerRow);
+        root.addView(hero, new LinearLayout.LayoutParams(-1, Math.max(dp(400), getResources().getDisplayMetrics().heightPixels - dp(180))));
+        menu.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+            .setTitle("Kumtaş İnşaat")
+            .setItems(new String[]{"Ana Sayfa", "Kurumsal", "Kentsel Dönüşüm", "Hizmetlerimiz", "Bölgelerimiz", "Projelerimiz", "Ücretsiz Keşif", "İletişim", "Ses Ayarları"}, (d, i) -> {
+                if (i == 0) scroll.smoothScrollTo(0, 0);
+                else if (i == 8) { for (int n = 2; n < root.getChildCount(); n++) root.getChildAt(n).setVisibility(View.VISIBLE); scroll.post(() -> scroll.smoothScrollTo(0, hero.getBottom())); }
+                else new android.app.AlertDialog.Builder(this).setTitle(new String[]{"Ana Sayfa", "Kurumsal", "Kentsel Dönüşüm", "Hizmetlerimiz", "Bölgelerimiz", "Projelerimiz", "Ücretsiz Keşif", "İletişim"}[i]).setMessage("Bu sayfanın çevrimdışı içeriği henüz eklenmedi.").setPositiveButton("Kapat", null).show();
+            }).show());
 
         TextView pkgNote = new TextView(this);
         pkgNote.setText("v1.3 · Doğal Araya Girme (Silero VAD) + Vosk TR + Seda 66M");
@@ -501,6 +511,10 @@ public class MainActivity extends Activity {
         logCard.addView(logView);
         root.addView(logCard);
 
+        for (int n = 2; n < root.getChildCount(); n++) root.getChildAt(n).setVisibility(View.GONE);
+        Button talk = createBigButton("Yakut ile Konuş", COLOR_BLUE);
+        talk.setOnClickListener(v -> { pendingStartSpeakingAfterPerm = true; ensureMicPermissionAndStart(); });
+        root.addView(talk);
         scroll.addView(root);
         setContentView(scroll);
     }
