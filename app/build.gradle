@@ -179,6 +179,7 @@ android {
 
     sourceSets {
         main {
+            res.srcDirs += "$buildDir/generated/home-video-res"
             assets.srcDirs += "$buildDir/generated/seda-assets"
             assets.srcDirs += "$buildDir/generated/vosk-assets"
             assets.srcDirs += "$buildDir/generated/vad-assets"
@@ -228,3 +229,10 @@ tasks.configureEach { task ->
         task.dependsOn(tasks.named('bundleSileroVadModel'))
     }
 }
+
+
+tasks.register('bundleHomeVideo', Copy) {
+    from('src/main/yakut_anasayfa.mp4')
+    into("$buildDir/generated/home-video-res/raw")
+}
+tasks.named('preBuild').configure { dependsOn(tasks.named('bundleHomeVideo')) }
