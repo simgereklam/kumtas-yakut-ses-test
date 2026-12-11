@@ -41,10 +41,10 @@ import tr.com.kumtas.yakut.aectest.audio.TurkishCommandEngine;
 public class MainActivity extends Activity {
     private static final int REQ_RECORD_AUDIO = 201;
 
-    private static final int BG_DARK = 0xFF0A1424;
-    private static final int CARD_BG = 0xFF132238;
+    private static final int BG_DARK = 0xFFEAF6FC;
+    private static final int CARD_BG = 0xFFFFFFFF;
     private static final int BORDER = 0xFF233B5E;
-    private static final int TEXT_PRIMARY = 0xFFF8FAFC;
+    private static final int TEXT_PRIMARY = 0xFF0755A6;
     private static final int TEXT_MUTED = 0xFF94A3B8;
     private static final int ACCENT_CYAN = 0xFF38BDF8;
     private static final int COLOR_GREEN = 0xFF16A34A;
@@ -248,7 +248,7 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(12), dp(10), dp(12), dp(18));
+        root.setPadding(0, 0, 0, dp(8));
 
         android.widget.FrameLayout hero = new android.widget.FrameLayout(this);
         homeVideo = new android.widget.VideoView(this);
@@ -269,7 +269,31 @@ public class MainActivity extends Activity {
         brand.setBackground(pill(0xEEFFFFFF, dp(8)));
         android.widget.FrameLayout.LayoutParams brandLp = new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         brandLp.topMargin = dp(12);
-        hero.addView(brand, brandLp);
+        android.view.View emblem = new android.view.View(this) {
+            final android.graphics.Paint paint = new android.graphics.Paint(3);
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                super.onDraw(c);
+                c.save();
+                c.scale(getWidth()/320f,getHeight()/420f);
+                c.translate(-680,-60);
+                paint.setColor(0xFF0755A6);
+                android.graphics.Path p = new android.graphics.Path();
+                p.moveTo(687,228.2f); p.lineTo(756.6f,182.6f); p.lineTo(756.6f,485); p.lineTo(687,485); p.close();
+                p.moveTo(775.8f,129.8f); p.lineTo(867,65); p.lineTo(867,302.6f); p.lineTo(888.6f,285.8f); p.lineTo(888.6f,165.8f); p.lineTo(984.6f,228.2f); p.lineTo(867,326.6f); p.lineTo(867,401); p.lineTo(939,485); p.lineTo(775.8f,485); p.close();
+                p.moveTo(907.8f,362.6f); p.lineTo(982.2f,302.6f); p.lineTo(982.2f,451.4f); p.close();
+                c.drawPath(p,paint); c.restore();
+            }
+        };
+        LinearLayout logoBox = new LinearLayout(this);
+        logoBox.setOrientation(LinearLayout.VERTICAL);
+        logoBox.setGravity(Gravity.CENTER);
+        logoBox.setPadding(dp(8),dp(8),dp(8),dp(4));
+        logoBox.setBackground(pill(0xDDFFFFFF,dp(8)));
+        logoBox.addView(emblem,new LinearLayout.LayoutParams(dp(76),dp(100)));
+        brand.setBackgroundColor(Color.TRANSPARENT);
+        brand.setTextColor(0xFF0755A6);
+        logoBox.addView(brand);
+        hero.addView(logoBox, brandLp);
         
 
         // ---- Header ----
@@ -278,9 +302,9 @@ public class MainActivity extends Activity {
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
-        title.setText("Kumtaş İnşaat | Yakut");
+        title.setText("KUMTAŞ İNŞAAT\nGüvenle yükselen yaşam alanları");
         title.setTextColor(TEXT_PRIMARY);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         headerRow.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -294,8 +318,10 @@ public class MainActivity extends Activity {
         headerRow.addView(stateBadgeView);
         Button menu = createBigButton("☰ Menü", COLOR_BLUE);
         headerRow.addView(menu);
+        headerRow.setPadding(dp(12),dp(8),dp(12),dp(8));
+        headerRow.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xFFFFFFFF,0xFFB5E5FA}));
         root.addView(headerRow);
-        root.addView(hero, new LinearLayout.LayoutParams(-1, Math.max(dp(400), getResources().getDisplayMetrics().heightPixels - dp(180))));
+        root.addView(hero, new LinearLayout.LayoutParams(-1, Math.max(dp(320), getResources().getDisplayMetrics().heightPixels - dp(240))));
         menu.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
             .setTitle("Kumtaş İnşaat")
             .setItems(new String[]{"Ana Sayfa", "Kurumsal", "Kentsel Dönüşüm", "Hizmetlerimiz", "Bölgelerimiz", "Projelerimiz", "Ücretsiz Keşif", "İletişim", "Ses Ayarları"}, (d, i) -> {
@@ -514,6 +540,14 @@ public class MainActivity extends Activity {
         for (int n = 2; n < root.getChildCount(); n++) root.getChildAt(n).setVisibility(View.GONE);
         Button talk = createBigButton("Yakut ile Konuş", COLOR_BLUE);
         talk.setOnClickListener(v -> { pendingStartSpeakingAfterPerm = true; ensureMicPermissionAndStart(); });
+        TextView slogan = new TextView(this);
+        slogan.setText("Geç Kalmadan Riskli Binanızı Birlikte Yenileyelim");
+        slogan.setTextColor(0xFF0755A6);
+        slogan.setTextSize(19);
+        slogan.setGravity(Gravity.CENTER);
+        slogan.setTypeface(Typeface.DEFAULT_BOLD);
+        slogan.setPadding(dp(12),dp(12),dp(12),dp(12));
+        root.addView(slogan);
         root.addView(talk);
         scroll.addView(root);
         setContentView(scroll);
