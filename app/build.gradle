@@ -180,6 +180,7 @@ android {
     sourceSets {
         main {
             res.srcDirs += "$buildDir/generated/home-video-res"
+            assets.srcDirs += "$buildDir/generated/yakut-model"
             assets.srcDirs += "$buildDir/generated/seda-assets"
             assets.srcDirs += "$buildDir/generated/vosk-assets"
             assets.srcDirs += "$buildDir/generated/vad-assets"
@@ -203,6 +204,9 @@ android {
 }
 
 dependencies {
+    implementation 'com.google.android.filament:filament-android:1.56.0'
+    implementation 'com.google.android.filament:gltfio-android:1.56.0'
+    implementation 'com.google.android.filament:filament-utils-android:1.56.0'
     implementation 'cn.enaium.webrtc:webrtc-aec3-kmp-android:1.0.4-rolling.pRJneQThJ'
     implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
     implementation 'net.java.dev.jna:jna:5.18.1@aar'
@@ -236,3 +240,14 @@ tasks.register('bundleHomeVideo', Copy) {
     into("$buildDir/generated/home-video-res/raw")
 }
 tasks.named('preBuild').configure { dependsOn(tasks.named('bundleHomeVideo')) }
+
+tasks.register('bundleYakutModel') {
+    def model = file("$buildDir/generated/yakut-model/yakut_v10.glb")
+    outputs.file(model)
+    doLast {
+        model.parentFile.mkdirs()
+        exec { commandLine 'curl', '-fL', '--retry', '3', '-o', model.absolutePath, 'https://raw.githubusercontent.com/simgereklam/kentseldonusum/main/yakut_v10.glb' }
+        if (model.length() != 9305036L) throw new GradleException('Yakut GLB size mismatch')
+    }
+}
+tasks.named('preBuild').configure { dependsOn(tasks.named('bundleYakutModel')) }
