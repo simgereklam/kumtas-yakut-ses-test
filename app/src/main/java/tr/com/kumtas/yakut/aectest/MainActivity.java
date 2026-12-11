@@ -255,7 +255,7 @@ public class MainActivity extends Activity {
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
-        title.setText("Kumtaş Yakut Ses Test");
+        title.setText("Kumtaş İnşaat | Yakut");
         title.setTextColor(TEXT_PRIMARY);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -277,6 +277,11 @@ public class MainActivity extends Activity {
         pkgNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         pkgNote.setPadding(0, dp(2), 0, dp(8));
         root.addView(pkgNote);
+        LinearLayout infoCard = createCard();
+        infoCard.addView(sectionTitle("KUMTAŞ İNŞAAT · KENTSEL DÖNÜŞÜM"));
+        TextView info = monoText("2004 yılından beri hizmetinizde.\nPeşin %20 indirim · 12 taksit\nÜcretsiz keşif · Fore kazık · Yerden ısıtma".replace("\\n", "\n"), TEXT_PRIMARY, 15f);
+        infoCard.addView(info);
+        root.addView(infoCard, blockLp(0, dp(10)));
 
         // ---- Card 1: Required Large Control Buttons ----
         LinearLayout btnCard = createCard();
@@ -293,7 +298,7 @@ public class MainActivity extends Activity {
         });
         btnCard.addView(btnMicToggle, blockLp(0, dp(6)));
 
-        btnYakutSpeak = createBigButton("Yakut Konuşsun", COLOR_BLUE);
+        btnYakutSpeak = createBigButton("Yakut ile Konuş", COLOR_BLUE);
         btnYakutSpeak.setOnClickListener(v -> {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 engine.startSpeaking();
