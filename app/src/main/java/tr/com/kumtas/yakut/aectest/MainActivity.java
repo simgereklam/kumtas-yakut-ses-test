@@ -41,10 +41,10 @@ import tr.com.kumtas.yakut.aectest.audio.TurkishCommandEngine;
 public class MainActivity extends Activity {
     private static final int REQ_RECORD_AUDIO = 201;
 
-    private static final int BG_DARK = 0xFF0A1424;
-    private static final int CARD_BG = 0xFF132238;
+    private static final int BG_DARK = 0xFFEAF6FC;
+    private static final int CARD_BG = 0xFFFFFFFF;
     private static final int BORDER = 0xFF233B5E;
-    private static final int TEXT_PRIMARY = 0xFFF8FAFC;
+    private static final int TEXT_PRIMARY = 0xFF0755A6;
     private static final int TEXT_MUTED = 0xFF94A3B8;
     private static final int ACCENT_CYAN = 0xFF38BDF8;
     private static final int COLOR_GREEN = 0xFF16A34A;
@@ -57,6 +57,9 @@ public class MainActivity extends Activity {
     private final SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
     private final Deque<String> logLines = new ArrayDeque<>(40);
 
+    private android.widget.VideoView homeVideo;
+    private YakutVisual yakutVisual;
+    private boolean videoReadyToStart;
     private FullDuplexAecTestEngine engine;
     private boolean pendingStartSpeakingAfterPerm = false;
 
@@ -247,7 +250,66 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(12), dp(10), dp(12), dp(18));
+        root.setPadding(0, 0, 0, dp(8));
+
+        android.widget.FrameLayout hero = new android.widget.FrameLayout(this);
+        hero.setBackgroundColor(Color.WHITE);
+        homeVideo = new android.widget.VideoView(this);
+        if (Build.VERSION.SDK_INT >= 26) homeVideo.setAudioFocusRequest(android.media.AudioManager.AUDIOFOCUS_NONE);
+        hero.addView(homeVideo, new android.widget.FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        homeVideo.setVisibility(View.INVISIBLE);
+        TextView brand = new TextView(this);
+        brand.setText("KUMTAŞ İNŞAAT");
+        brand.setTextColor(0xFF10243D);
+        brand.setTextSize(20);
+        brand.setTypeface(Typeface.DEFAULT_BOLD);
+        brand.setPadding(dp(12), dp(8), dp(12), dp(8));
+        brand.setBackground(pill(0xEEFFFFFF, dp(8)));
+        android.widget.FrameLayout.LayoutParams brandLp = new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        brandLp.topMargin = dp(12);
+        android.view.View emblem = new android.view.View(this) {
+            final android.graphics.Paint paint = new android.graphics.Paint(3);
+            @Override protected void onDraw(android.graphics.Canvas c) {
+                super.onDraw(c);
+                c.save();
+                c.scale(getWidth()/320f,getHeight()/420f);
+                c.translate(-680,-60);
+                paint.setColor(0xFF0755A6);
+                android.graphics.Path p = new android.graphics.Path();
+                p.moveTo(687,228.2f); p.lineTo(756.6f,182.6f); p.lineTo(756.6f,485); p.lineTo(687,485); p.close();
+                p.moveTo(775.8f,129.8f); p.lineTo(867,65); p.lineTo(867,302.6f); p.lineTo(888.6f,285.8f); p.lineTo(888.6f,165.8f); p.lineTo(984.6f,228.2f); p.lineTo(867,326.6f); p.lineTo(867,401); p.lineTo(939,485); p.lineTo(775.8f,485); p.close();
+                p.moveTo(907.8f,362.6f); p.lineTo(982.2f,302.6f); p.lineTo(982.2f,451.4f); p.close();
+                c.drawPath(p,paint); c.restore();
+            }
+        };
+        LinearLayout logoBox = new LinearLayout(this);
+        logoBox.setOrientation(LinearLayout.VERTICAL);
+        logoBox.setGravity(Gravity.CENTER);
+        logoBox.setPadding(dp(8),dp(8),dp(8),dp(4));
+        logoBox.setBackground(pill(0xDDFFFFFF,dp(8)));
+        logoBox.addView(emblem,new LinearLayout.LayoutParams(dp(76),dp(100)));
+        brand.setBackgroundColor(Color.TRANSPARENT);
+        brand.setTextColor(0xFF0755A6);
+        logoBox.addView(brand);
+        hero.addView(logoBox, brandLp);
+        hero.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            yakutVisual = new YakutVisual(this, () -> {
+                if (isFinishing() || isDestroyed()) return;
+                videoReadyToStart = true;
+                homeVideo.setOnPreparedListener(mp -> {
+                    mp.setVolume(0f, 0f);
+                    mp.setLooping(true);
+                    homeVideo.start();
+                });
+                homeVideo.setVisibility(View.VISIBLE);
+                homeVideo.setVideoURI(android.net.Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.yakut_anasayfa));
+            });
+            android.widget.FrameLayout.LayoutParams modelLp = new android.widget.FrameLayout.LayoutParams(-1, -1);
+            modelLp.topMargin = dp(170);
+            hero.addView(yakutVisual, 1, modelLp);
+        });
+        
 
         // ---- Header ----
         LinearLayout headerRow = new LinearLayout(this);
@@ -255,9 +317,9 @@ public class MainActivity extends Activity {
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
-        title.setText("Kumtaş Yakut Ses Test");
+        title.setText("KUMTAŞ İNŞAAT\nGüvenle yükselen yaşam alanları");
         title.setTextColor(TEXT_PRIMARY);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         headerRow.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -269,7 +331,19 @@ public class MainActivity extends Activity {
         stateBadgeView.setPadding(dp(10), dp(4), dp(10), dp(4));
         stateBadgeView.setBackground(pill(COLOR_SLATE, dp(8)));
         headerRow.addView(stateBadgeView);
+        Button menu = createBigButton("☰ Menü", COLOR_BLUE);
+        headerRow.addView(menu);
+        headerRow.setPadding(dp(12),dp(8),dp(12),dp(8));
+        headerRow.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xFFFFFFFF,0xFFB5E5FA}));
         root.addView(headerRow);
+        root.addView(hero, new LinearLayout.LayoutParams(-1, Math.max(dp(320), getResources().getDisplayMetrics().heightPixels - dp(240))));
+        menu.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+            .setTitle("Kumtaş İnşaat")
+            .setItems(new String[]{"Ana Sayfa", "Kurumsal", "Kentsel Dönüşüm", "Hizmetlerimiz", "Bölgelerimiz", "Projelerimiz", "Ücretsiz Keşif", "İletişim", "Ses Ayarları"}, (d, i) -> {
+                if (i == 0) scroll.smoothScrollTo(0, 0);
+                else if (i == 8) { for (int n = 2; n < root.getChildCount(); n++) root.getChildAt(n).setVisibility(View.VISIBLE); scroll.post(() -> scroll.smoothScrollTo(0, hero.getBottom())); }
+                else new android.app.AlertDialog.Builder(this).setTitle(new String[]{"Ana Sayfa", "Kurumsal", "Kentsel Dönüşüm", "Hizmetlerimiz", "Bölgelerimiz", "Projelerimiz", "Ücretsiz Keşif", "İletişim"}[i]).setMessage("Bu sayfanın çevrimdışı içeriği henüz eklenmedi.").setPositiveButton("Kapat", null).show();
+            }).show());
 
         TextView pkgNote = new TextView(this);
         pkgNote.setText("v1.3 · Doğal Araya Girme (Silero VAD) + Vosk TR + Seda 66M");
@@ -277,6 +351,11 @@ public class MainActivity extends Activity {
         pkgNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         pkgNote.setPadding(0, dp(2), 0, dp(8));
         root.addView(pkgNote);
+        LinearLayout infoCard = createCard();
+        infoCard.addView(sectionTitle("KUMTAŞ İNŞAAT · KENTSEL DÖNÜŞÜM"));
+        TextView info = monoText("2004 yılından beri hizmetinizde.\nPeşin %20 indirim · 12 taksit\nÜcretsiz keşif · Fore kazık · Yerden ısıtma".replace("\\n", "\n"), TEXT_PRIMARY, 15f);
+        infoCard.addView(info);
+        root.addView(infoCard, blockLp(0, dp(10)));
 
         // ---- Card 1: Required Large Control Buttons ----
         LinearLayout btnCard = createCard();
@@ -293,7 +372,7 @@ public class MainActivity extends Activity {
         });
         btnCard.addView(btnMicToggle, blockLp(0, dp(6)));
 
-        btnYakutSpeak = createBigButton("Yakut Konuşsun", COLOR_BLUE);
+        btnYakutSpeak = createBigButton("Yakut ile Konuş", COLOR_BLUE);
         btnYakutSpeak.setOnClickListener(v -> {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 engine.startSpeaking();
@@ -473,6 +552,18 @@ public class MainActivity extends Activity {
         logCard.addView(logView);
         root.addView(logCard);
 
+        for (int n = 2; n < root.getChildCount(); n++) root.getChildAt(n).setVisibility(View.GONE);
+        Button talk = createBigButton("Yakut ile Konuş", COLOR_BLUE);
+        talk.setOnClickListener(v -> { pendingStartSpeakingAfterPerm = true; ensureMicPermissionAndStart(); });
+        TextView slogan = new TextView(this);
+        slogan.setText("Geç Kalmadan Riskli Binanızı Birlikte Yenileyelim");
+        slogan.setTextColor(0xFF0755A6);
+        slogan.setTextSize(19);
+        slogan.setGravity(Gravity.CENTER);
+        slogan.setTypeface(Typeface.DEFAULT_BOLD);
+        slogan.setPadding(dp(12),dp(12),dp(12),dp(12));
+        root.addView(slogan);
+        root.addView(talk);
         scroll.addView(root);
         setContentView(scroll);
     }
@@ -652,7 +743,16 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (videoReadyToStart && homeVideo != null) homeVideo.start();
+        if (yakutVisual != null) yakutVisual.resumeFrames();
+    }
+
+    @Override
     protected void onStop() {
+        if (homeVideo != null) homeVideo.pause();
+        if (yakutVisual != null) yakutVisual.pauseFrames();
         super.onStop();
         if (engine != null && engine.isMicRunning()) {
             engine.stopMic();
@@ -663,6 +763,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (homeVideo != null) homeVideo.stopPlayback();
+        if (yakutVisual != null) yakutVisual.pauseFrames();
         if (engine != null) {
             engine.release();
             engine = null;
