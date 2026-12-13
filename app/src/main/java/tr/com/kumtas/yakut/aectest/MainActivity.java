@@ -267,6 +267,7 @@ public class MainActivity extends Activity {
         brand.setBackground(pill(0xEEFFFFFF, dp(8)));
         android.widget.FrameLayout.LayoutParams brandLp = new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         brandLp.topMargin = dp(12);
+        brandLp.width = dp(180);
         android.view.View emblem = new android.view.View(this) {
             final android.graphics.Paint paint = new android.graphics.Paint(3);
             @Override protected void onDraw(android.graphics.Canvas c) {
@@ -290,7 +291,10 @@ public class MainActivity extends Activity {
         logoBox.addView(emblem,new LinearLayout.LayoutParams(dp(76),dp(100)));
         brand.setBackgroundColor(Color.TRANSPARENT);
         brand.setTextColor(0xFF0755A6);
-        logoBox.addView(brand);
+        brand.setGravity(Gravity.CENTER);
+        brand.setSingleLine(false);
+        brand.setText("KUMTAŞ\nİNŞAAT".replace("\n", "\n"));
+        logoBox.addView(brand, new LinearLayout.LayoutParams(-1, -2));
         hero.addView(logoBox, brandLp);
         hero.post(() -> {
             if (isFinishing() || isDestroyed()) return;
