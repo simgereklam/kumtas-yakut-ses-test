@@ -32,6 +32,14 @@ class YakutVisual(context: Context, private val ready: Runnable) : TextureView(c
             val v = ModelViewer(this)
             viewer = v
             v.scene.skybox = null
+            val fill = com.google.android.filament.EntityManager.get().create()
+            com.google.android.filament.LightManager.Builder(com.google.android.filament.LightManager.Type.DIRECTIONAL)
+                .color(1f, 1f, 1f)
+                .intensity(90000f)
+                .direction(0f, -0.3f, -1f)
+                .castShadows(false)
+                .build(v.engine, fill)
+            v.scene.addEntity(fill)
             v.renderer.clearOptions = com.google.android.filament.Renderer.ClearOptions().apply {
                 clear = true
                 clearColor = floatArrayOf(0f, 0f, 0f, 0f)
@@ -39,7 +47,7 @@ class YakutVisual(context: Context, private val ready: Runnable) : TextureView(c
             v.view.blendMode = View.BlendMode.TRANSLUCENT
             val bytes = context.assets.open("yakut_v10.glb").use { it.readBytes() }
             v.loadModelGlb(ByteBuffer.allocateDirect(bytes.size).apply { put(bytes); rewind() })
-            v.transformToUnitCube()
+            v.transformToUnitCube(com.google.android.filament.utils.Float3(0f, 0f, -2.7f))
             resumeFrames()
         } catch (e: Exception) {
             Log.e("YakutVisual", "3D model initialization failed", e)
