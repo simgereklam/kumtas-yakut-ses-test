@@ -32,9 +32,13 @@ class YakutVisual(context: Context, private val ready: Runnable) : TextureView(c
             val v = ModelViewer(this)
             viewer = v
             v.scene.skybox = null
+            v.renderer.clearOptions = com.google.android.filament.Renderer.ClearOptions().apply {
+                clear = true
+                clearColor = floatArrayOf(0f, 0f, 0f, 0f)
+            }
             v.view.blendMode = View.BlendMode.TRANSLUCENT
             val bytes = context.assets.open("yakut_v10.glb").use { it.readBytes() }
-            v.loadModelGlb(ByteBuffer.wrap(bytes))
+            v.loadModelGlb(ByteBuffer.allocateDirect(bytes.size).apply { put(bytes); rewind() })
             v.transformToUnitCube()
             resumeFrames()
         } catch (e: Exception) {
