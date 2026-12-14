@@ -22,84 +22,24 @@ jobs:
       - name: Install Android SDK
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
 
-      - name: Generate Bundled 16kHz Turkish Test Speech WAV (Offline, Zero Stop/Resume Words)
+      - name: Bundle original website MP3 assets
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng > /dev/null
-          python3 -m pip install -q edge-tts gTTS
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          git clone --filter=blob:none --no-checkout https://github.com/simgereklam/kentseldonusum.git /tmp/yakut-web
+          git -C /tmp/yakut-web sparse-checkout init --cone
+          git -C /tmp/yakut-web sparse-checkout set yakut-sesler
+          git -C /tmp/yakut-web checkout 76206438aaaf508e6837a0f5f390eb20ba34e323
           mkdir -p app/src/main/assets/speech
+          cp -r /tmp/yakut-web/yakut-sesler app/src/main/assets/
+          test "$(find app/src/main/assets/yakut-sesler -name '*.mp3' | wc -l)" -eq 372
           python3 - <<'PY'
-          import asyncio, subprocess, wave
-          from pathlib import Path
-
-          TEXT = (
-              "Merhaba, ben Kumtaş İnşaat sesli asistanınız Yakut. "
-              "Şu anda mikrofon ve yankı engelleme sistemini birlikte test ediyoruz. "
-              "İstanbul genelinde güvenli, modern ve yüksek kaliteli yaşam alanları inşa ediyoruz. "
-              "Kentsel dönüşüm projelerimizde sağlam mühendislik ilkeleri ve güncel yapı teknolojileri önceliğimizdir. "
-              "Bahçelievler, Bakırköy, Bağcılar, Avcılar ve çevre ilçelerde yüzlerce aileye yeni yuvalar kazandırdık. "
-              "Bu test konuşması boyunca hoparlör açık kalacak, mikrofon sizi kesintisiz dinleyecek ve sesli komutlarınız anında algılanacaktır. "
-              "Mühendislik ekibimiz her projede zemin etüdü, statik hesaplama, ısı yalıtımı ve estetik mimariyi titizlikle planlar. "
-              "Konforlu, ferah, depreme dayanıklı binalar üretmek temel hedefimizdir."
-          )
-          low = TEXT.lower()
-          for forbidden in ("dur", "sus", "devam"):
-              assert forbidden not in low, f"Forbidden token in test speech: {forbidden}"
-
-          mp3_path = Path("/tmp/yakut_test_tr.mp3")
-          wav_path = Path("app/src/main/assets/speech/yakut_test_tr.wav")
-
-          generated = False
-          # 1. Primary: Microsoft Neural Turkish Emel voice via edge-tts (strict 20s timeout)
-          try:
-              import edge_tts
-              async def gen_edge():
-                  comm = edge_tts.Communicate(TEXT, voice="tr-TR-EmelNeural", rate="+0%")
-                  await asyncio.wait_for(comm.save(str(mp3_path)), timeout=20.0)
-              asyncio.run(gen_edge())
-              if mp3_path.is_file() and mp3_path.stat().st_size > 20_000:
-                  subprocess.run(
-                      ["ffmpeg", "-y", "-i", str(mp3_path), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
-                      check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                  )
-                  generated = True
-                  print("Generated Turkish test speech with edge-tts (tr-TR-EmelNeural).")
-          except Exception as e:
-              print(f"edge-tts failed or timed out, trying gTTS fallback: {e}")
-
-          # 2. Fallback: Google Translate Turkish TTS (gTTS, strict 20s timeout)
-          if not generated:
-              try:
-                  from gtts import gTTS
-                  gTTS(text=TEXT, lang="tr", timeout=20).save(str(mp3_path))
-                  if mp3_path.is_file() and mp3_path.stat().st_size > 20_000:
-                      subprocess.run(
-                          ["ffmpeg", "-y", "-i", str(mp3_path), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
-                          check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                      )
-                      generated = True
-                      print("Generated Turkish test speech with gTTS (tr).")
-              except Exception as e:
-                  print(f"gTTS failed, trying espeak-ng fallback: {e}")
-
-          # 3. Last-resort offline fallback: espeak-ng Turkish
-          if not generated:
-              raw_wav = Path("/tmp/espeak_tr.wav")
-              subprocess.run(["espeak-ng", "-v", "tr", "-s", "145", "-w", str(raw_wav), TEXT], check=True)
-              subprocess.run(
-                  ["ffmpeg", "-y", "-i", str(raw_wav), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
-                  check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-              )
-              generated = True
-              print("Generated Turkish test speech with espeak-ng (tr).")
-
-          assert wav_path.is_file(), "WAV output missing"
-          with wave.open(str(wav_path), "rb") as w:
-              sr = w.getframerate()
-              ch = w.getnchannels()
-              sw = w.getsampwidth()
-              dur = w.getnframes() / float(sr)
-              print(f"Verified yakut_test_tr.wav: {sr} Hz, {ch} ch, {sw*8}-bit, {dur:.1f}s ({wav_path.stat().st_size/1024:.1f} KB)")
-              assert sr == 16000 and ch == 1 and sw == 2 and dur >= 20.0
+          import pathlib, subprocess
+          files = sorted(pathlib.Path('app/src/main/assets/yakut-sesler').glob('*.mp3'))
+          # Decode original recordings for the unchanged v1.3 PCM playback engine.
+          with open('/tmp/yakut-original.pcm','wb') as out:
+              for f in files[:20]:
+                  out.write(subprocess.check_output(['ffmpeg','-v','error','-i',str(f),'-ar','16000','-ac','1','-f','s16le','-']))
+          subprocess.run(['ffmpeg','-y','-f','s16le','-ar','16000','-ac','1','-i','/tmp/yakut-original.pcm','app/src/main/assets/speech/yakut_test_tr.wav'],check=True)
           PY
 
       - name: Run Unit Tests & Build Debug APK
@@ -136,6 +76,7 @@ jobs:
 
           with zipfile.ZipFile(apk) as z:
               names = z.namelist()
+              assert sum(n.startswith('assets/yakut-sesler/') and n.endswith('.mp3') for n in names) == 372
               required = [
                   'assets/speech/yakut_test_tr.wav',
                   'assets/vad/silero_vad.onnx',
